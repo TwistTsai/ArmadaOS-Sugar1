@@ -7,7 +7,7 @@ R10 是基于 ArmadaOS 76a0574 与 Linux 7.2.6 #17 的社区移植。开发基�
 | 组件 | 当前行为 |
 | --- | --- |
 | 大屏 | 默认进入 Steam Gamescope，随手柄翻转，触控同步 |
-| 小屏 | 默认关闭，由 Sugar Control 启动独立 Plasma Mobile 6.8.4 会话。单指点击、拖动、隐藏光标、简体拼音和英文键盘 |
+| 小屏 | 默认关闭，由 Sugar Control 启动独立 Plasma Mobile 6.8.4 会话。Wayland 触摸、隐藏光标、简体拼音和英文键盘 |
 | 手柄 | 下右左上对应 A B X Y，心形键 Guide，返回键 KEY_RECORD。休眠前停止震动 |
 | Decky | Sugar Control 0.1.4 控制小屏和风扇曲线 |
 | 性能浮窗 | 保留系统默认预设。未取得独立 CPU 和 GPU 实测功耗 |

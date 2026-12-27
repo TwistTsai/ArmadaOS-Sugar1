@@ -29,4 +29,5 @@ mkdir -p "$tmp/usr/share/icons/Breeze/cursors"
 touch "$tmp/usr/share/icons/Breeze/cursors/left_ptr"
 HOME="$tmp" python3 transparent.py "$tmp"
 test -s "$tmp/.icons/SugarInvisible/cursors/left_ptr"
+python3 -B tests/touch.py
 echo 'Offline checks passed'

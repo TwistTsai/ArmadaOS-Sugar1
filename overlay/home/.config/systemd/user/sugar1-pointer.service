@@ -1,5 +1,5 @@
 [Unit]
-Description=Sugar secondary single touch pointer
+Description=Sugar secondary Wayland touchscreen
 PartOf=sugar1-plasma.service
 After=sugar1-plasma.service
 [Service]
