@@ -1,0 +1,11 @@
+[Unit]
+Description=Defer Sugar 1 secondary touch until the panel has resumed
+Before=sleep.target
+StopWhenUnneeded=yes
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/bash /etc/armada/sugar1-touch-sleep pre
+ExecStopPost=/usr/bin/bash /etc/armada/sugar1-touch-sleep post
+[Install]
+WantedBy=sleep.target

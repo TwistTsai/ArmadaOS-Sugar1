@@ -1,0 +1,7 @@
+version = 1
+
+[services]
+
+[session_manager]
+default_login_mode = "Game"
+desktop_session = "armada-plasma.desktop"

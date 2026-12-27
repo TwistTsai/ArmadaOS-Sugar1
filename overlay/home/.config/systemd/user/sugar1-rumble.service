@@ -1,0 +1,8 @@
+[Unit]
+Description=Mute Sugar 1 motors before sleep
+[Service]
+ExecStart=/usr/bin/python3 -u %h/.local/lib/sugar1/rumble.py
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=default.target

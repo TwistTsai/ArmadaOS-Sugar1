@@ -1,0 +1,17 @@
+set -eu
+umask 022
+/usr/libexec/armada/session-control default-desktop
+h=/var/home/armada
+install -d -o 1000 -g 1000 "$h/Desktop" "$h/.config/autostart"
+cat >/run/sugar1-r10/install.desktop <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Sugar 1 - Install ArmadaOS
+Name[zh_CN]=Sugar 1 内置双系统安装
+Icon=drive-harddisk
+Exec=/usr/bin/konsole --hold -e /usr/bin/bash /run/sugar1-r10/start
+Terminal=false
+DESKTOP
+for dest in Desktop .config/autostart; do
+    install -o 1000 -g 1000 -m755 /run/sugar1-r10/install.desktop "$h/$dest/sugar1-install.desktop"
+done

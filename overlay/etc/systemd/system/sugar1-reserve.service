@@ -1,0 +1,7 @@
+[Unit]
+StartLimitIntervalSec=10s
+StartLimitBurst=20
+Description=Prepare Sugar 1 DSI-1 for a Gamescope lease
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /etc/armada/sugar1-reserve

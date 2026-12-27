@@ -1,0 +1,11 @@
+[Unit]
+Description=Follow Sugar 1 controller orientation on Gamescope outputs
+PartOf=gamescope-session-plus@steam.service
+
+[Service]
+ExecStart=/usr/bin/python3 -u %h/.local/lib/sugar1/rotate.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=gamescope-session-plus@steam.service

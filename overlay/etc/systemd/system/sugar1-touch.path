@@ -1,0 +1,6 @@
+[Unit]
+Description=Watch Sugar 1 small desktop state
+[Path]
+PathChanged=/run/user/1000/armada-bottom-screen-active
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,5 @@
+#!/bin/bash
+# The private activation bus needs the nested Wayland socket name.
+# KWin itself uses Gamescope's X11 display as its backend.
+export WAYLAND_DISPLAY=armada-plasma-bottom
+exec /usr/bin/dbus-run-session -- /usr/bin/env -u WAYLAND_DISPLAY "$@"

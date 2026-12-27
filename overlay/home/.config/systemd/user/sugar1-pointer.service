@@ -1,0 +1,10 @@
+[Unit]
+Description=Sugar secondary single touch pointer
+PartOf=sugar1-plasma.service
+After=sugar1-plasma.service
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/lib/sugar1/touch.py
+Restart=on-failure
+RestartSec=2
+[Install]
+WantedBy=sugar1-plasma.service

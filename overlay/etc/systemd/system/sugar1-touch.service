@@ -1,0 +1,6 @@
+[Unit]
+Description=Manage Sugar 1 small touch panel
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /etc/armada/sugar1-touch
+TimeoutStartSec=150

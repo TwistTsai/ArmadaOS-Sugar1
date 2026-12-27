@@ -1,0 +1,11 @@
+set -eu
+[[ $(tr -d '\0' </sys/firmware/devicetree/base/model) == 'ONEXSUGAR Sugar 1' ]] || exit 1
+for panel in /sys/class/drm/card*-DSI-1; do
+    test -e "$panel/status" || continue
+    if [[ -f /run/user/1000/sugar1-reserve ]]; then
+        echo detect > "$panel/status"
+        cat "$panel/status"
+    else
+        echo off > "$panel/status"
+    fi
+done

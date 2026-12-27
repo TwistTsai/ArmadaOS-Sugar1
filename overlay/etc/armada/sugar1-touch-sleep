@@ -1,0 +1,18 @@
+set -eu
+gate=/run/sugar1-touch-asleep
+power=/sys/bus/i2c/devices/3-001a/power_enabled
+case "$1" in
+pre)
+    touch "$gate"
+    if test -f "$power" && grep -qx 1 "$power"; then
+        echo 0 > "$power"
+        echo "CST3640 pre-sleep power=$(cat "$power")"
+    fi
+    ;;
+post)
+    rm -f "$gate"
+    if test -f /run/user/1000/armada-bottom-screen-active; then
+        systemctl --no-block restart sugar1-touch.service
+    fi
+    ;;
+esac

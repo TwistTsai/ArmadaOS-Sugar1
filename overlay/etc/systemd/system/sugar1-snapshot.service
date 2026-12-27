@@ -1,0 +1,13 @@
+[Unit]
+Description=Sugar 1 boot and hardware snapshot
+DefaultDependencies=no
+After=boot-efi.mount
+ConditionPathIsMountPoint=/boot/efi
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=simple
+ExecStart=/bin/bash /etc/armada/sugar1-snapshot
+Nice=15
+TimeoutStopSec=3

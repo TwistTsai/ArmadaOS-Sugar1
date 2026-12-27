@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep Sugar 1 firmware controller layout on reconnect
+Before=display-manager.service
+After=systemd-modules-load.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/bash /etc/armada/sugar1-pad
+[Install]
+WantedBy=multi-user.target

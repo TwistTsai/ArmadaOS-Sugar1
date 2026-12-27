@@ -1,0 +1,14 @@
+/inputs/
+/.work/
+/out/
+node_modules/
+__pycache__/
+*.pyc
+*.log
+*.ko
+*.o
+*.img
+*.zst
+*.tar*
+*.zip
+.env*

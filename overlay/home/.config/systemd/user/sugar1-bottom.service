@@ -1,0 +1,12 @@
+[Unit]
+Description=Sugar 1 leased Gamescope
+PartOf=gamescope-session-plus@steam.service
+Requisite=gamescope-session-plus@steam.service
+After=gamescope-session-plus@steam.service
+ConditionPathExists=/tmp/gamescope-lease.sock
+[Service]
+Type=exec
+ExecStartPre=/usr/bin/rm -f %t/armada-bottom-env %t/gamescope-secondary
+ExecStart=/usr/libexec/armada/bottom-gamescope
+ExecStopPost=/usr/bin/rm -f %t/armada-bottom-env %t/gamescope-secondary
+TimeoutStopSec=6

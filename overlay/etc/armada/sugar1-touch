@@ -1,0 +1,30 @@
+set -eu
+gate=/run/sugar1-touch-asleep
+test ! -e "$gate" || exit 0
+flag=/run/user/1000/armada-bottom-screen-active
+if test -f "$flag"; then
+    for n in {1..90}; do
+        test -f "$flag" || break
+        test ! -e "$gate" || exit 0
+        if grep -qsx enabled /sys/class/drm/card*-DSI-1/enabled; then
+            sleep .5
+            grep -qsx enabled /sys/class/drm/card*-DSI-1/enabled && break
+        fi
+        sleep 1
+    done
+fi
+test ! -e "$gate" || exit 0
+if test -f "$flag"; then grep -qsx enabled /sys/class/drm/card*-DSI-1/enabled || exit 0; fi
+dev=/sys/bus/i2c/devices/3-001a
+if test -f "$flag" && ! test -d "$dev" && ! test -d /sys/module/sugar1_touch; then
+    test "$(uname -r)" = 7.2.6
+    insmod /etc/armada/sugar1_touch.ko
+fi
+if test -f "$flag" && test -d "$dev" && ! test -L "$dev/driver"; then
+    echo 3-001a > /sys/bus/i2c/drivers/hynitron-cst66xx/bind
+fi
+if test -f "$dev/power_enabled"; then
+    test ! -e "$gate" || exit 0
+    if test -f "$flag"; then echo 1; else echo 0; fi >"$dev/power_enabled"
+    cat "$dev/power_enabled"
+fi

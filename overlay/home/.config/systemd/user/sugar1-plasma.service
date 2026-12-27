@@ -1,0 +1,14 @@
+[Unit]
+Description=Sugar 1 secondary Plasma desktop
+BindsTo=sugar1-bottom.service
+After=sugar1-bottom.service
+PartOf=gamescope-session-plus@steam.service
+[Service]
+Type=exec
+Environment=ARMADA_DBUS_RUN_SESSION=%h/.local/lib/sugar1/plasma-bus
+ExecStartPre=/usr/bin/bash -c 'for n in {1..100}; do if test -s %t/armada-bottom-env && test -S %t/gamescope-secondary; then exit 0; fi; sleep .1; done; exit 1'
+ExecStartPre=/usr/bin/touch %t/armada-bottom-screen-active
+ExecStart=/usr/bin/armada-run-bottom -- /usr/libexec/armada/armada-plasma-session bottom desktop
+ExecStopPost=/usr/bin/rm -f %t/armada-bottom-screen-active
+ExecStopPost=-/usr/bin/systemctl --user --no-block stop sugar1-bottom.service
+TimeoutStopSec=6

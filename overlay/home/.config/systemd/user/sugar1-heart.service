@@ -1,0 +1,8 @@
+[Unit]
+Description=Sugar 1 heart to Xbox Guide
+[Service]
+ExecStart=/usr/bin/python3 -u %h/.local/lib/sugar1-heart/heart.py
+Restart=on-failure
+RestartSec=4
+[Install]
+WantedBy=default.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Power down Sugar 1 gamepad MCU for sleep
+Before=sleep.target
+StopWhenUnneeded=yes
+ConditionPathExists=/sys/bus/platform/devices/gamepad_upgrade/mcu_power_on
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/bash -ec 'echo 0 > /sys/bus/platform/devices/gamepad_upgrade/mcu_power_on; sleep 0.35; cat /sys/bus/platform/devices/gamepad_upgrade/mcu_power_on'
+ExecStopPost=/usr/bin/bash -ec 'echo 1 > /sys/bus/platform/devices/gamepad_upgrade/mcu_power_on; cat /sys/bus/platform/devices/gamepad_upgrade/mcu_power_on'
+[Install]
+WantedBy=sleep.target

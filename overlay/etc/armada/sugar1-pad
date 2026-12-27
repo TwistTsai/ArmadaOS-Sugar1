@@ -1,0 +1,8 @@
+set -eu
+test "$(tr -d '\0' </sys/firmware/devicetree/base/model)" = 'ONEXSUGAR Sugar 1'
+grep -q '7.2.6 .*#17 SMP PREEMPT Sat Dec 26 23:34:33 CST 2026' /proc/version || exit 0
+if test -d /sys/module/hid_oxp; then rmmod hid_oxp; fi
+if ! insmod /etc/armada/hid-oxp.ko; then
+    modprobe hid_oxp
+    exit 1
+fi
