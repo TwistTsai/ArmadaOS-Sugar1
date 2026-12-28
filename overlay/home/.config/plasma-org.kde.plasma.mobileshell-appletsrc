@@ -1,0 +1,30 @@
+[Containments][1]
+activityId=
+formfactor=0
+immutability=1
+lastScreen=0
+location=0
+plugin=org.kde.plasma.mobile.homescreen.folio
+wallpaperplugin=org.kde.image
+
+[Containments][1][Folio]
+favorites=[\n    {"storageId": "org.mozilla.firefox.desktop", "type": "application"},\n    {"storageId": "io.github.kolunmi.Bazaar.desktop", "type": "application"},\n    {"storageId": "org.kde.dolphin.desktop", "type": "application"},\n    {"storageId": "steam.desktop", "type": "application"}\n]
+pages=[[\n    {"column": 0, "row": 0, "storageId": "armada-return-to-gamemode.desktop", "type": "application"}\n]]
+
+[Containments][2]
+activityId=
+formfactor=2
+immutability=1
+lastScreen=0
+location=4
+plugin=org.kde.plasma.mobile.taskpanel
+wallpaperplugin=org.kde.image
+
+[Containments][3]
+activityId=
+formfactor=2
+immutability=1
+lastScreen=0
+location=3
+plugin=org.kde.plasma.mobile.panel
+wallpaperplugin=org.kde.image

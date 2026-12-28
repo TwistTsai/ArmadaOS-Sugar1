@@ -1,0 +1,14 @@
+[Unit]
+Description=Sugar 1 standalone Plasma Mobile controller rotation
+PartOf=plasma-workspace.target
+ConditionEnvironment=DESKTOP_SESSION=plasma-mobile
+ConditionPathExists=/sys/bus/platform/devices/gamepad_upgrade/gamepad_status
+After=plasma-kwin_wayland.service
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/lib/sugar1/main_mobile.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=plasma-workspace.target

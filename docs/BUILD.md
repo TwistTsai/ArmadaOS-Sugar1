@@ -1,8 +1,10 @@
-# 从固定基础系统构建 R10
+# 从固定基础系统构建 0.1
 
 ## 主机和输入
 
-使用 x86_64 Linux、支持硬链接和扩展属性的本地文件系统、普通用户及可用的用户和挂载命名空间。需要 GNU Make、Bash、Python 3.10+、GNU tar、coreutils、findutils、util-linux、cpio、e2fsprogs、zstd。预留至少 120 GiB。构建过程不需要连接设备。安装卡与内置系统使用不同的根分区 UUID。
+0.1 对应 R11.1 安装器。既有安装卡文件名中的 `r11.1` 在本版新构建时改为 `0.1`。保留原 `/run/sugar1-r11/start` 入口、R10 私有输入包名和 R8 启动标识。
+
+使用 x86_64 Linux、支持硬链接和扩展属性的本地文件系统、普通用户及可用的用户和挂载命名空间。需要 GNU Make、Bash、Python 3.11+、GNU tar、coreutils、findutils、util-linux、cpio、e2fsprogs、zstd。预留至少 120 GiB。构建过程不需要连接设备。安装卡与内置系统使用不同的根分区 UUID。
 
 本地开发机的 inputs 已就绪。迁移到另一台主机时，在全新仓库根目录放入来自维护者的私有构建包及其同名校验文件后执行
 
@@ -12,7 +14,7 @@ test ! -e inputs
 tar --zstd --xattrs --acls --no-same-owner -xf sugar1-r10-inputs.tar.zst
 make image
 cd out
-sha256sum -c armada-sugar1-r10-ufs58-installer.img.sha256
+sha256sum -c armada-sugar1-0.1-ufs58-installer.img.sha256
 ```
 
 维护者可执行 `make export-inputs` 生成私有输入包。包内保留以下结构。
@@ -33,7 +35,7 @@ sha256sum -c armada-sugar1-r10-ufs58-installer.img.sha256
 
 ## 开发驱动
 
-以与 #17 完全匹配的已编译内核树为 KDIR，需要生成过 Module.symvers。运行 `KDIR=/path/to/linux-7.2.6 CROSS_COMPILE=aarch64-linux-gnu- make drivers`，产物在 .work/modules。使用本机工具链时在子 shell 先 source ../build-env.sh。出厂构建默认使用已实测模块。驱动变更经实机验证后再替换 inputs/modules 中的对应文件，将 xpad.ko 命名为 sugar1-xpad.ko，并更新 base.sha256 和私有包。更换内核还需同步启动文件、模块 ABI 与版本检查。
+以与 #17 完全匹配的已编译内核树为 KDIR，需要生成过 Module.symvers。运行 `KDIR=/path/to/linux-7.2.6 CROSS_COMPILE=aarch64-linux-gnu- make drivers`，产物在 .work/modules。交叉工具链必须已加入 PATH。出厂构建默认使用已实测模块。驱动变更经实机验证后再替换 inputs/modules 中的对应文件，将 xpad.ko 命名为 sugar1-xpad.ko，并更新 base.sha256 和私有包。更换内核还需同步启动文件、模块 ABI 与版本检查。
 
 ## GitHub
 

@@ -5,13 +5,13 @@ export PORT=$(cd "$(dirname "$0")" && pwd)
 export TOOLS=$(realpath "$PORT/inputs/tools")
 base=$(realpath "$PORT/inputs/base")
 out="$PORT/.work"
-name=armada-sugar1-r10-ufs58-installer.img
+name=armada-sugar1-0.1-ufs58-installer.img
 test ! -e "$out/$name"
-mkdir -p "$out/work/r10"
+mkdir -p "$out/work/r11"
 cd "$out/work"
 for x in OSTREE_COMMIT OSTREE_BOOTSUM oci-ownership.json r5b-full; do ln -sfnT "$base/$x" "$x"; done
 ln -sfnT "$PORT/inputs/base.img" ../armada-sugar1-armadaos-20261227-r5b-full.img
-cd r10
+cd r11
 cp -a "$PORT/installer/." .
 if [[ ${1:-} != --staged ]]; then
     test ! -e p3-root

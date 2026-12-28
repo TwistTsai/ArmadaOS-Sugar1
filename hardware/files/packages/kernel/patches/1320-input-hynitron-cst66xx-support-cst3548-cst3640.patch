@@ -1,0 +1,773 @@
+From: virtudude <virtudude@protonmail.com>
+Subject: [PATCH] input: hynitron: support Sugar 1 dual CST3548/CST3640 touchscreens
+
+Extend the runtime-only Hynitron CST66xx driver to bind the two
+touchscreens on the ONEXSUGAR Sugar 1: CST3640 on i2c4 (secondary
+1080x1240 panel) and CST3548 on i2c6 (primary 1080x2160 panel).
+
+The driver remains multi-instance, parses the vendor display-coords,
+pos-swap, reverse and max-touch-number properties, and adds the
+CST3548/CST3640 boot-mode handshake used to read part/module IDs
+before returning the controller to runtime address 0x58. No firmware
+erase or update path is implemented.
+---
+--- a/drivers/input/touchscreen/hynitron-cst66xx.c
++++ b/drivers/input/touchscreen/hynitron-cst66xx.c
+@@ -1,10 +1,11 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ /*
+- * Hynitron CST66xx touchscreen driver
++ * Hynitron CST66xx/CST3548/CST3640 touchscreen driver
+  *
+- * This is a deliberately small runtime-only driver.  It implements the touch
+- * report protocol used by the AYANEO Pocket S Mini, but does not contain or
+- * write controller firmware.
++ * Multi-instance runtime driver. It implements the coordinate report protocol
++ * used by the AYANEO Pocket S Mini and ONEXSUGAR Sugar 1, plus the vendor
++ * boot-mode handshake needed by CST3548/CST3640. It does not write controller
++ * firmware.
+  */
+ 
+ #include <linux/delay.h>
+@@ -12,18 +13,37 @@
+ #include <linux/i2c.h>
+ #include <linux/input.h>
+ #include <linux/input/mt.h>
+-#include <linux/input/touchscreen.h>
+ #include <linux/interrupt.h>
++#include <linux/minmax.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/of_device.h>
++#include <linux/pinctrl/consumer.h>
+ #include <linux/pm.h>
++#include <linux/property.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/unaligned.h>
++#include <linux/workqueue.h>
+ 
+-#define CST66XX_RUNTIME_ADDR	0x58
+-#define CST66XX_MAX_TOUCHES	5
+-#define CST66XX_MAX_RECORDS	15
+-#define CST66XX_RECORD_SIZE	5
+-#define CST66XX_HEADER_SIZE	9
++#define CST66XX_RUNTIME_ADDR		0x58
++#define CST66XX_BOOT_ADDR		0x5a
++#define CST66XX_MAX_TOUCHES		10
++#define CST66XX_MAX_KEYS		10
++#define CST66XX_MAX_RECORDS		10
++#define CST66XX_RECORD_SIZE		5
++#define CST66XX_HEADER_SIZE		9
++#define CST66XX_BOOT_POLL_TRIES		10
++#define CST66XX_BOOT_POLL_DELAY_MS	2
++#define CST66XX_MAX_READ_FAILURES	8
++#define CST66XX_RECOVERY_DELAY_MS	100
++#define CST66XX_RECOVERY_RETRY_MS	200
++
++struct cst66xx_chip {
++	const char *name;
++	unsigned int boot_retries;
++	unsigned int reset_delay_ms;
++};
+ 
+ struct cst66xx_ts {
+ 	struct i2c_client *client;
+@@ -31,18 +51,49 @@
+ 	struct gpio_desc *reset_gpio;
+ 	struct regulator *vdd;
+ 	struct regulator *iovcc;
+-	struct touchscreen_properties prop;
++	struct delayed_work recovery_work;
++	struct mutex lock;
++	const struct cst66xx_chip *chip;
++	unsigned int max_touches;
++	unsigned int read_failures;
++	unsigned int x_resolution;
++	unsigned int y_resolution;
++	bool swap_xy;
++	bool reverse_x;
++	bool reverse_y;
++	bool irq_disabled;
++	bool suspended;
++	bool removing;
+ };
+ 
+-static int cst66xx_transfer(struct cst66xx_ts *ts, const u8 *command,
+-			    size_t command_len, u8 *data, size_t data_len)
++static const struct cst66xx_chip cst66xx_chip = {
++	.name = "CST66xx",
++	.boot_retries = 20,
++	.reset_delay_ms = 8,
++};
++
++static const struct cst66xx_chip cst3548_chip = {
++	.name = "CST3548",
++	.boot_retries = 20,
++	.reset_delay_ms = 8,
++};
++
++static const struct cst66xx_chip cst3640_chip = {
++	.name = "CST3640",
++	.boot_retries = 50,
++	.reset_delay_ms = 10,
++};
++
++static int cst66xx_transfer_addr(struct cst66xx_ts *ts, u8 addr,
++				 const u8 *command, size_t command_len,
++				 u8 *data, size_t data_len)
+ {
+ 	struct i2c_msg messages[2];
+ 	int count = 0;
+ 	int ret;
+ 
+ 	if (command_len) {
+-		messages[count].addr = CST66XX_RUNTIME_ADDR;
++		messages[count].addr = addr;
+ 		messages[count].flags = 0;
+ 		messages[count].len = command_len;
+ 		messages[count].buf = (u8 *)command;
+@@ -50,7 +101,7 @@
+ 	}
+ 
+ 	if (data_len) {
+-		messages[count].addr = CST66XX_RUNTIME_ADDR;
++		messages[count].addr = addr;
+ 		messages[count].flags = I2C_M_RD;
+ 		messages[count].len = data_len;
+ 		messages[count].buf = data;
+@@ -64,20 +115,185 @@
+ 	return ret < 0 ? ret : -EIO;
+ }
+ 
++static int cst66xx_transfer(struct cst66xx_ts *ts, const u8 *command,
++			    size_t command_len, u8 *data, size_t data_len)
++{
++	return cst66xx_transfer_addr(ts, CST66XX_RUNTIME_ADDR, command,
++				     command_len, data, data_len);
++}
++
+ static int cst66xx_write(struct cst66xx_ts *ts, const u8 *data, size_t len)
+ {
+ 	return cst66xx_transfer(ts, data, len, NULL, 0);
+ }
+ 
++static int cst66xx_write_addr(struct cst66xx_ts *ts, u8 addr,
++			      const u8 *data, size_t len)
++{
++	return cst66xx_transfer_addr(ts, addr, data, len, NULL, 0);
++}
++
+ static void cst66xx_hw_reset(struct cst66xx_ts *ts)
+ {
+ 	/* reset-gpios is active-low: logical 1 asserts the physical line. */
+ 	gpiod_set_value_cansleep(ts->reset_gpio, 1);
+-	usleep_range(2000, 3000);
++	msleep(ts->chip->reset_delay_ms);
+ 	gpiod_set_value_cansleep(ts->reset_gpio, 0);
+ 	msleep(50);
+ }
+ 
++static int cst66xx_runtime_check(struct cst66xx_ts *ts)
++{
++	static const u8 command[] = { 0xd0, 0x04, 0x04, 0x00 };
++	u8 buffer[4];
++	int ret;
++
++	ret = cst66xx_transfer(ts, command, sizeof(command), buffer,
++			       sizeof(buffer));
++	if (ret)
++		return ret;
++
++	dev_dbg(&ts->client->dev, "runtime id: %*ph\n", 4, buffer);
++	return 0;
++}
++
++static int cst66xx_boot_read_word(struct cst66xx_ts *ts, u16 addr, u32 *value)
++{
++	u8 command[4];
++	u8 status[2];
++	u8 data[4];
++	int retry;
++	int ret;
++
++	command[0] = 0xa0;
++	command[1] = 0x06;
++	command[2] = addr & 0xff;
++	command[3] = addr >> 8;
++	ret = cst66xx_write_addr(ts, CST66XX_BOOT_ADDR, command, 4);
++	if (ret)
++		return ret;
++
++	command[0] = 0xa0;
++	command[1] = 0x08;
++	command[2] = 0x04;
++	command[3] = 0x00;
++	ret = cst66xx_write_addr(ts, CST66XX_BOOT_ADDR, command, 4);
++	if (ret)
++		return ret;
++
++	command[0] = 0xa0;
++	command[1] = 0x0a;
++	command[2] = 0x03;
++	command[3] = 0x00;
++	ret = cst66xx_write_addr(ts, CST66XX_BOOT_ADDR, command, 4);
++	if (ret)
++		return ret;
++
++	command[0] = 0xa0;
++	command[1] = 0x04;
++	command[2] = 0xd2;
++	ret = cst66xx_write_addr(ts, CST66XX_BOOT_ADDR, command, 3);
++	if (ret)
++		return ret;
++
++	for (retry = 0; retry < 20; retry++) {
++		static const u8 status_cmd[] = { 0xa0, 0x02 };
++		static const u8 data_cmd[] = { 0xa0, 0x04 };
++
++		ret = cst66xx_transfer_addr(ts, CST66XX_BOOT_ADDR,
++					    status_cmd, sizeof(status_cmd),
++					    status, sizeof(status));
++		if (!ret && status[0] == 0xd2 && status[1] == 0x88) {
++			ret = cst66xx_transfer_addr(ts, CST66XX_BOOT_ADDR,
++						    data_cmd, sizeof(data_cmd),
++						    data, sizeof(data));
++			if (!ret) {
++				*value = data[0] | (data[1] << 8) |
++					 (data[2] << 16) | (data[3] << 24);
++				return 0;
++			}
++		}
++		mdelay(1);
++	}
++
++	return -ETIMEDOUT;
++}
++
++static int cst66xx_enter_boot(struct cst66xx_ts *ts)
++{
++	static const u8 boot_cmd[] = { 0xa0, 0x01, 0xa8 };
++	static const u8 status_cmd[] = { 0xa0, 0x02 };
++	unsigned int retry;
++
++	for (retry = 0; retry < ts->chip->boot_retries; retry++) {
++		u8 status[2];
++		int poll;
++
++		gpiod_set_value_cansleep(ts->reset_gpio, 1);
++		msleep(ts->chip->reset_delay_ms);
++		gpiod_set_value_cansleep(ts->reset_gpio, 0);
++		mdelay(12 + retry);
++
++		if (cst66xx_write_addr(ts, CST66XX_BOOT_ADDR,
++				       boot_cmd, sizeof(boot_cmd)))
++			continue;
++
++		for (poll = 0; poll < CST66XX_BOOT_POLL_TRIES; poll++) {
++			if (!cst66xx_transfer_addr(ts, CST66XX_BOOT_ADDR,
++						   status_cmd, sizeof(status_cmd),
++						   status, sizeof(status)) &&
++			    status[0] == 0x22 && status[1] == 0xdd)
++				return 0;
++			mdelay(CST66XX_BOOT_POLL_DELAY_MS);
++		}
++	}
++
++	return -ETIMEDOUT;
++}
++
++static int cst66xx_boot_init(struct cst66xx_ts *ts)
++{
++	struct device *dev = &ts->client->dev;
++	u32 part_no;
++	u32 module_id;
++	int ret;
++
++	ret = cst66xx_enter_boot(ts);
++	if (ret)
++		return ret;
++
++	if (!cst66xx_boot_read_word(ts, 0xff10, &part_no))
++		dev_info(dev, "%s part number: 0x%08x\n", ts->chip->name,
++			 part_no);
++	if (!cst66xx_boot_read_word(ts, 0xa400, &module_id))
++		dev_info(dev, "%s module id: 0x%08x\n", ts->chip->name,
++			 module_id);
++
++	/* Exit boot mode and let the controller boot its runtime firmware. */
++	cst66xx_hw_reset(ts);
++
++	return 0;
++}
++
++static int cst66xx_enter_runtime(struct cst66xx_ts *ts)
++{
++	int ret;
++
++	cst66xx_hw_reset(ts);
++	ret = cst66xx_runtime_check(ts);
++	if (!ret)
++		return 0;
++
++	dev_info(&ts->client->dev,
++		 "%s runtime handshake failed (%d), trying boot handshake\n",
++		 ts->chip->name, ret);
++	ret = cst66xx_boot_init(ts);
++	if (ret)
++		return ret;
++
++	return cst66xx_runtime_check(ts);
++}
++
+ static u16 cst66xx_checksum(const u8 *data, size_t len)
+ {
+ 	u16 checksum = 0x55;
+@@ -109,7 +325,8 @@
+ 	*key_count = buffer[3] >> 4;
+ 	record_count = *finger_count + *key_count;
+ 
+-	if (*finger_count > CST66XX_MAX_TOUCHES ||
++	if (*finger_count > ts->max_touches ||
++	    *key_count > CST66XX_MAX_KEYS ||
+ 	    record_count > CST66XX_MAX_RECORDS) {
+ 		ret = -EPROTO;
+ 		goto finish;
+@@ -133,6 +350,82 @@
+ 	return ret ? ret : finish_ret;
+ }
+ 
++static bool cst66xx_map_position(struct cst66xx_ts *ts, u16 raw_x, u16 raw_y,
++				 u16 *x, u16 *y)
++{
++	u16 xpos = ts->swap_xy ? raw_y : raw_x;
++	u16 ypos = ts->swap_xy ? raw_x : raw_y;
++
++	if (ts->reverse_x) {
++		if (xpos >= ts->x_resolution)
++			return false;
++		xpos = ts->x_resolution - 1 - xpos;
++	}
++
++	if (ts->reverse_y) {
++		if (ypos >= ts->y_resolution)
++			return false;
++		ypos = ts->y_resolution - 1 - ypos;
++	}
++
++	if (xpos >= ts->x_resolution || ypos >= ts->y_resolution)
++		return false;
++
++	*x = xpos;
++	*y = ypos;
++	return true;
++}
++
++static void cst66xx_release_touches(struct cst66xx_ts *ts)
++{
++	unsigned int i;
++
++	for (i = 0; i < ts->max_touches; i++) {
++		input_mt_slot(ts->input, i);
++		input_mt_report_slot_state(ts->input, MT_TOOL_FINGER, false);
++	}
++
++	input_mt_sync_frame(ts->input);
++	input_report_key(ts->input, BTN_TOUCH, 0);
++	input_sync(ts->input);
++}
++
++static void cst66xx_recovery_work(struct work_struct *work)
++{
++	struct cst66xx_ts *ts = container_of(to_delayed_work(work),
++					     struct cst66xx_ts, recovery_work);
++	int ret;
++
++	mutex_lock(&ts->lock);
++	if (ts->removing || ts->suspended) {
++		mutex_unlock(&ts->lock);
++		return;
++	}
++
++	ret = cst66xx_enter_runtime(ts);
++	if (ret) {
++		dev_warn_ratelimited(&ts->client->dev,
++				     "%s recovery failed (%d), retrying\n",
++				     ts->chip->name, ret);
++		schedule_delayed_work(&ts->recovery_work,
++				      msecs_to_jiffies(CST66XX_RECOVERY_RETRY_MS));
++		mutex_unlock(&ts->lock);
++		return;
++	}
++
++	cst66xx_release_touches(ts);
++	ts->read_failures = 0;
++	if (ts->irq_disabled) {
++		ts->irq_disabled = false;
++		enable_irq(ts->client->irq);
++	}
++	mutex_unlock(&ts->lock);
++
++	dev_info_ratelimited(&ts->client->dev,
++			     "%s recovered from repeated read failures\n",
++			     ts->chip->name);
++}
++
+ static irqreturn_t cst66xx_irq_thread(int irq, void *data)
+ {
+ 	struct cst66xx_ts *ts = data;
+@@ -140,44 +433,74 @@
+ 	unsigned int finger_count;
+ 	unsigned int key_count;
+ 	unsigned int i;
++	bool any_touch = false;
+ 	int ret;
+ 
++	mutex_lock(&ts->lock);
++	if (ts->removing || ts->suspended) {
++		mutex_unlock(&ts->lock);
++		return IRQ_HANDLED;
++	}
++
+ 	ret = cst66xx_read_report(ts, buffer, &finger_count, &key_count);
+ 	if (ret) {
+ 		dev_dbg_ratelimited(&ts->client->dev,
+ 				    "failed to read touch report: %d\n", ret);
++		ts->read_failures++;
++		if (ts->read_failures >= CST66XX_MAX_READ_FAILURES &&
++		    !ts->irq_disabled) {
++			ts->irq_disabled = true;
++			disable_irq_nosync(ts->client->irq);
++			schedule_delayed_work(&ts->recovery_work,
++					      msecs_to_jiffies(CST66XX_RECOVERY_DELAY_MS));
++		}
++		mutex_unlock(&ts->lock);
+ 		return IRQ_HANDLED;
+ 	}
++	ts->read_failures = 0;
+ 
+ 	/* 0xff is the CST66xx coordinate-report type. */
+-	if (buffer[2] != 0xff)
++	if (buffer[2] != 0xff) {
++		mutex_unlock(&ts->lock);
+ 		return IRQ_HANDLED;
++	}
+ 
+ 	for (i = 0; i < finger_count; i++) {
+ 		unsigned int offset = (key_count + i) * CST66XX_RECORD_SIZE;
+-		u16 x = buffer[offset + 4] |
+-			((buffer[offset + 7] & 0x0f) << 8);
+-		u16 y = buffer[offset + 5] |
+-			((buffer[offset + 7] & 0xf0) << 4);
++		u16 raw_x = buffer[offset + 4] |
++			    ((buffer[offset + 7] & 0x0f) << 8);
++		u16 raw_y = buffer[offset + 5] |
++			    ((buffer[offset + 7] & 0xf0) << 4);
+ 		u8 pressure = buffer[offset + 6];
+ 		u8 id = buffer[offset + 8] & 0x0f;
+ 		bool active = buffer[offset + 8] >> 4;
++		u16 x;
++		u16 y;
+ 
+-		if (id >= CST66XX_MAX_TOUCHES)
++		if (id >= ts->max_touches)
+ 			continue;
+ 
+ 		input_mt_slot(ts->input, id);
+-		input_mt_report_slot_state(ts->input, MT_TOOL_FINGER, active);
+-		if (active) {
+-			touchscreen_report_pos(ts->input, &ts->prop, x, y, true);
+-			input_report_abs(ts->input, ABS_MT_PRESSURE, pressure);
+-			input_report_abs(ts->input, ABS_MT_TOUCH_MAJOR,
+-					 max_t(u8, pressure >> 3, 1));
++		if (!active ||
++		    !cst66xx_map_position(ts, raw_x, raw_y, &x, &y)) {
++			input_mt_report_slot_state(ts->input, MT_TOOL_FINGER,
++						   false);
++			continue;
+ 		}
++
++		input_mt_report_slot_state(ts->input, MT_TOOL_FINGER, true);
++		input_report_abs(ts->input, ABS_MT_POSITION_X, x);
++		input_report_abs(ts->input, ABS_MT_POSITION_Y, y);
++		input_report_abs(ts->input, ABS_MT_PRESSURE, pressure);
++		input_report_abs(ts->input, ABS_MT_TOUCH_MAJOR,
++				 max_t(u8, pressure >> 3, 1));
++		any_touch = true;
+ 	}
+ 
+ 	input_mt_sync_frame(ts->input);
++	input_report_key(ts->input, BTN_TOUCH, any_touch);
+ 	input_sync(ts->input);
++	mutex_unlock(&ts->lock);
+ 
+ 	return IRQ_HANDLED;
+ }
+@@ -187,6 +510,73 @@
+ 	regulator_disable(data);
+ }
+ 
++static struct regulator *cst66xx_get_regulator(struct device *dev,
++					       const char *name,
++					       const char *fallback)
++{
++	struct regulator *reg;
++
++	reg = devm_regulator_get_optional(dev, name);
++	if (!IS_ERR(reg) || PTR_ERR(reg) != -ENODEV || !fallback)
++		return reg;
++
++	return devm_regulator_get_optional(dev, fallback);
++}
++
++static int cst66xx_parse_dt(struct cst66xx_ts *ts)
++{
++	struct device *dev = &ts->client->dev;
++	struct device_node *np = dev->of_node;
++	u32 coords[4];
++	u32 value;
++
++	ts->max_touches = 5;
++	ts->x_resolution = 1080;
++	ts->y_resolution = 1240;
++
++	if (!of_property_read_u32_array(np, "display-coords", coords, 4)) {
++		ts->x_resolution = coords[2];
++		ts->y_resolution = coords[3];
++		if (!of_property_read_u32(np, "pos-swap", &value))
++			ts->swap_xy = value != 0;
++		if (!of_property_read_u32(np, "posx-reverse", &value))
++			ts->reverse_x = value != 0;
++		if (!of_property_read_u32(np, "posy-reverse", &value))
++			ts->reverse_y = value != 0;
++	} else {
++		u32 size_x;
++		u32 size_y;
++
++		if (device_property_read_u32(dev, "touchscreen-size-x", &size_x) ||
++		    device_property_read_u32(dev, "touchscreen-size-y", &size_y))
++			return dev_err_probe(dev, -EINVAL,
++					     "missing touchscreen coordinates\n");
++
++		ts->x_resolution = size_x;
++		ts->y_resolution = size_y;
++		ts->swap_xy = device_property_read_bool(dev,
++						       "touchscreen-swapped-x-y");
++		ts->reverse_x = device_property_read_bool(dev,
++							 "touchscreen-inverted-x");
++		ts->reverse_y = device_property_read_bool(dev,
++							 "touchscreen-inverted-y");
++	}
++
++	if (!of_property_read_u32(np, "max-touch-number", &value) &&
++	    value > 0 && value <= CST66XX_MAX_TOUCHES)
++		ts->max_touches = value;
++
++	if (!ts->x_resolution || !ts->y_resolution)
++		return dev_err_probe(dev, -EINVAL,
++				     "invalid touchscreen resolution\n");
++
++	dev_info(dev, "%s %ux%u max touches %u swap %d reverse %d/%d\n",
++		 ts->chip->name, ts->x_resolution, ts->y_resolution,
++		 ts->max_touches, ts->swap_xy, ts->reverse_x, ts->reverse_y);
++
++	return 0;
++}
++
+ static int cst66xx_probe(struct i2c_client *client)
+ {
+ 	struct device *dev = &client->dev;
+@@ -203,23 +593,34 @@
+ 		return -ENOMEM;
+ 
+ 	ts->client = client;
++	ts->chip = of_device_get_match_data(dev);
++	if (!ts->chip)
++		ts->chip = &cst66xx_chip;
++	mutex_init(&ts->lock);
++	INIT_DELAYED_WORK(&ts->recovery_work, cst66xx_recovery_work);
+ 	i2c_set_clientdata(client, ts);
+ 
+-	ts->vdd = devm_regulator_get(dev, "vdd");
++	ret = cst66xx_parse_dt(ts);
++	if (ret)
++		return ret;
++
++	ts->vdd = cst66xx_get_regulator(dev, "vdd", "vdd_ana");
+ 	if (IS_ERR(ts->vdd))
+ 		return dev_err_probe(dev, PTR_ERR(ts->vdd),
+ 				     "failed to get vdd regulator\n");
+ 
+-	ts->iovcc = devm_regulator_get(dev, "iovcc");
++	ts->iovcc = cst66xx_get_regulator(dev, "iovcc", "vcc_i2c");
+ 	if (IS_ERR(ts->iovcc))
+ 		return dev_err_probe(dev, PTR_ERR(ts->iovcc),
+ 				     "failed to get iovcc regulator\n");
+ 
+ 	ret = regulator_enable(ts->iovcc);
+ 	if (ret)
+-		return dev_err_probe(dev, ret, "failed to enable iovcc regulator\n");
++		return dev_err_probe(dev, ret,
++				     "failed to enable iovcc regulator\n");
+ 
+-	ret = devm_add_action_or_reset(dev, cst66xx_disable_regulator, ts->iovcc);
++	ret = devm_add_action_or_reset(dev, cst66xx_disable_regulator,
++				       ts->iovcc);
+ 	if (ret)
+ 		return ret;
+ 
+@@ -237,32 +638,41 @@
+ 				     "failed to get reset GPIO\n");
+ 
+ 	usleep_range(5000, 6000);
+-	cst66xx_hw_reset(ts);
++	ret = cst66xx_enter_runtime(ts);
++	if (ret)
++		return dev_err_probe(dev, ret,
++				     "failed to initialize touch controller\n");
+ 
+ 	ts->input = devm_input_allocate_device(dev);
+ 	if (!ts->input)
+ 		return -ENOMEM;
+ 
+-	ts->input->name = "Hynitron CST66xx Touchscreen";
++	ts->input->name = devm_kasprintf(dev, GFP_KERNEL,
++					 "Hynitron %s Touchscreen",
++					 ts->chip->name);
++	if (!ts->input->name)
++		return -ENOMEM;
+ 	ts->input->id.bustype = BUS_I2C;
+ 	ts->input->dev.parent = dev;
+ 	input_set_drvdata(ts->input, ts);
+ 
+ 	input_set_capability(ts->input, EV_KEY, BTN_TOUCH);
+-	input_set_abs_params(ts->input, ABS_MT_POSITION_X, 0, 959, 0, 0);
+-	input_set_abs_params(ts->input, ABS_MT_POSITION_Y, 0, 1279, 0, 0);
++	input_set_abs_params(ts->input, ABS_MT_POSITION_X, 0,
++			     ts->x_resolution - 1, 0, 0);
++	input_set_abs_params(ts->input, ABS_MT_POSITION_Y, 0,
++			     ts->y_resolution - 1, 0, 0);
+ 	input_set_abs_params(ts->input, ABS_MT_PRESSURE, 0, 255, 0, 0);
+ 	input_set_abs_params(ts->input, ABS_MT_TOUCH_MAJOR, 0, 31, 0, 0);
+-	touchscreen_parse_properties(ts->input, true, &ts->prop);
+ 
+-	ret = input_mt_init_slots(ts->input, CST66XX_MAX_TOUCHES,
++	ret = input_mt_init_slots(ts->input, ts->max_touches,
+ 				  INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED);
+ 	if (ret)
+ 		return ret;
+ 
+ 	ret = input_register_device(ts->input);
+ 	if (ret)
+-		return dev_err_probe(dev, ret, "failed to register input device\n");
++		return dev_err_probe(dev, ret,
++				     "failed to register input device\n");
+ 
+ 	ret = devm_request_threaded_irq(dev, client->irq, NULL,
+ 					cst66xx_irq_thread,
+@@ -279,9 +689,18 @@
+ 	static const u8 deep_sleep[] = { 0xd0, 0x00, 0x22, 0xab };
+ 	struct cst66xx_ts *ts = i2c_get_clientdata(to_i2c_client(dev));
+ 
+-	disable_irq(ts->client->irq);
++	mutex_lock(&ts->lock);
++	ts->suspended = true;
++	if (!ts->irq_disabled) {
++		ts->irq_disabled = true;
++		disable_irq_nosync(ts->client->irq);
++	}
++	mutex_unlock(&ts->lock);
++	cancel_delayed_work_sync(&ts->recovery_work);
++
+ 	cst66xx_write(ts, deep_sleep, sizeof(deep_sleep));
+ 	gpiod_set_value_cansleep(ts->reset_gpio, 1);
++	(void)pinctrl_pm_select_sleep_state(dev);
+ 
+ 	return 0;
+ }
+@@ -295,7 +714,15 @@
+ 	struct cst66xx_ts *ts = i2c_get_clientdata(to_i2c_client(dev));
+ 	int ret;
+ 
+-	cst66xx_hw_reset(ts);
++	cancel_delayed_work_sync(&ts->recovery_work);
++	(void)pinctrl_pm_select_default_state(dev);
++
++	mutex_lock(&ts->lock);
++	ts->suspended = false;
++	ret = cst66xx_enter_runtime(ts);
++	if (ret)
++		goto out;
++
+ 	ret = cst66xx_write(ts, disable_low_power, sizeof(disable_low_power));
+ 	if (!ret) {
+ 		usleep_range(1000, 2000);
+@@ -309,22 +736,52 @@
+ 	if (!ret)
+ 		ret = cst66xx_write(ts, scan_on, sizeof(scan_on));
+ 
+-	enable_irq(ts->client->irq);
++out:
++	if (!ret) {
++		cst66xx_release_touches(ts);
++		ts->read_failures = 0;
++		if (ts->irq_disabled) {
++			ts->irq_disabled = false;
++			enable_irq(ts->client->irq);
++		}
++	} else {
++		schedule_delayed_work(&ts->recovery_work,
++				      msecs_to_jiffies(CST66XX_RECOVERY_DELAY_MS));
++	}
++	mutex_unlock(&ts->lock);
+ 	return ret;
+ }
+ 
++static void cst66xx_remove(struct i2c_client *client)
++{
++	struct cst66xx_ts *ts = i2c_get_clientdata(client);
++
++	mutex_lock(&ts->lock);
++	ts->removing = true;
++	if (ts->irq_disabled) {
++		ts->irq_disabled = false;
++		enable_irq(ts->client->irq);
++	}
++	mutex_unlock(&ts->lock);
++	cancel_delayed_work_sync(&ts->recovery_work);
++}
++
+ static DEFINE_SIMPLE_DEV_PM_OPS(cst66xx_pm_ops,
+ 				cst66xx_suspend, cst66xx_resume);
+ 
+ static const struct of_device_id cst66xx_of_match[] = {
+-	{ .compatible = "hynitron,cst66xx" },
+-	{ .compatible = "hyn,66xx" },
++	{ .compatible = "hynitron,cst66xx", .data = &cst66xx_chip },
++	{ .compatible = "hyn,66xx", .data = &cst66xx_chip },
++	{ .compatible = "hyn,3548", .data = &cst3548_chip },
++	{ .compatible = "hyn,3640", .data = &cst3640_chip },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, cst66xx_of_match);
+ 
+ static const struct i2c_device_id cst66xx_i2c_ids[] = {
+ 	{ "cst66xx" },
++	{ "cst3548" },
++	{ "cst3640" },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(i2c, cst66xx_i2c_ids);
+@@ -336,10 +793,11 @@
+ 		.pm = pm_sleep_ptr(&cst66xx_pm_ops),
+ 	},
+ 	.probe = cst66xx_probe,
++	.remove = cst66xx_remove,
+ 	.id_table = cst66xx_i2c_ids,
+ };
+ module_i2c_driver(cst66xx_driver);
+ 
+ MODULE_AUTHOR("ROCKNIX contributors");
+-MODULE_DESCRIPTION("Hynitron CST66xx touchscreen driver");
++MODULE_DESCRIPTION("Hynitron CST66xx/CST3548/CST3640 touchscreen driver");
+ MODULE_LICENSE("GPL");

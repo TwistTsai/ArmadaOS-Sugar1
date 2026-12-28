@@ -1,6 +1,6 @@
 set -euo pipefail
 cd "$(dirname "$0")"
-img=../../armada-sugar1-r10-ufs58-installer.img
+img=../../armada-sugar1-0.1-ufs58-installer.img
 export PATH=$TOOLS/zstd-root/usr/bin:$PATH
 python3 -u - "$img" <<'PY'
 from install import *
@@ -17,7 +17,7 @@ for (start,length),name in zip(parts,('sd/p1.img','sd/p2.img',None)):
     expected=sha_range(name,0,length) if name else '0e14a35d150d727bbfc14818d5822a280b5cee055d989e30f74b3d38e769fa08'
     assert sha_range(img,start,length)==expected
     print('verified',start)
-items=json.loads(Path('tree/usr/lib/sugar1-r10/payload.json').read_text())
+items=json.loads(Path('tree/usr/lib/sugar1-r11/payload.json').read_text())
 for item in items:
     item['offset']+=parts[3][0]
     assert sha_range(img,item['offset'],item['size'])==item['sha256']
@@ -32,4 +32,4 @@ for item in items:
     assert z.wait()==0 and p.wait()==0 and size==item['raw'] and h.hexdigest()==item['rawsha']
     print('verified compressed and raw',item['number'],size)
 PY
-(cd ../..; sha256sum armada-sugar1-r10-ufs58-installer.img > armada-sugar1-r10-ufs58-installer.img.sha256)
+(cd ../..; sha256sum armada-sugar1-0.1-ufs58-installer.img > armada-sugar1-0.1-ufs58-installer.img.sha256)

@@ -3,7 +3,7 @@ import struct,sys,os,subprocess,json
 from install import sha_range,MIB
 P=Path
 def align(n):return (n+MIB-1)//MIB*MIB
-slot=P('tree/usr/lib/sugar1-r10')
+slot=P('tree/usr/lib/sugar1-r11')
 items=[]
 offset=0
 for num,raw,src in [(16,'internal/p1.img','esp.zst'),(17,'internal/p2.img','boot.zst'),(18,'p3.img','root.zst')]:
@@ -13,9 +13,10 @@ for num,raw,src in [(16,'internal/p1.img','esp.zst'),(17,'internal/p2.img','boot
     offset=align(offset+size)
 (slot/'payload.json').write_text(json.dumps(items,indent=2))
 (slot/'install.py').write_bytes(P('install.py').read_bytes())
+(slot/"layout.json").write_bytes(P("layout.json").read_bytes())
 subprocess.run(['bash','boot.sh','sd'],check=True)
 base=P('../../armada-sugar1-armadaos-20261227-r5b-full.img')
-out=P('../../armada-sugar1-r10-ufs58-installer.img')
+out=P('../../armada-sugar1-0.1-ufs58-installer.img')
 size=base.stat().st_size
 assert size==19845349376 and not out.exists()
 pos=align(size)

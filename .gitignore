@@ -12,3 +12,15 @@ __pycache__/
 *.tar*
 *.zip
 .env*
+*.img.sha256
+*.bin
+*.mbn
+*.tlv
+*.dtb
+*.apk
+*.pem
+*.key
+*.p12
+*.pfx
+*.vdf
+.ssh/

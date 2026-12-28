@@ -1,4 +1,4 @@
-import asyncio, configparser, os, subprocess, tempfile, time
+import json, asyncio, configparser, os, subprocess, tempfile, time
 from pathlib import Path
 
 BASE=Path('/usr/share/armada/power-profiles.conf')
@@ -28,6 +28,91 @@ def telemetry():
     c=configparser.ConfigParser(interpolation=None)
     c.read([BASE,OVERRIDE])
     return dict(profile=profile,curve=c.get('profile.'+profile.lower(),'fan_curve',fallback='').removeprefix('sugar1_'),rpm=p['fan_rpm'],pwm=p['fan_pwm'],temp=p['temperature'],warning='')
+# The firmware does not reliably echo lighting commands. Cache only completed
+# writes and keep the last requested settings separate from live device presence.
+RGB_STATE = Path('/var/lib/sugar1-controls/rgb.json')
+RGB_LED = Path('/sys/class/leds/oxp:rgb:joystick_rings/device')
+RGB_DESC = bytes.fromhex('0600ff0901a101090215002600ff750895408106090215002600ff750895409106c0')
+RGB_DEFAULT = dict(on=False, mode=-1, level=2, color=[248,72,9])
+
+
+def rgb_node():
+    dev = RGB_LED.resolve(strict=True)
+    if ('HID_ID=0003:00001A86:0000FE00' not in (dev/'uevent').read_text().splitlines()
+            or (dev.parent/'bInterfaceNumber').read_text().strip() != '02'
+            or (dev/'report_descriptor').read_bytes() != RGB_DESC):
+        raise RuntimeError('手柄 HID 接口不匹配')
+    nodes = list((dev/'hidraw').glob('hidraw*'))
+    if len(nodes) != 1:
+        raise RuntimeError('找不到唯一的手柄灯效接口')
+    return Path('/dev') / nodes[0].name
+
+
+def rgb_validate(cfg):
+    if (not isinstance(cfg, dict) or cfg.keys() != RGB_DEFAULT.keys()
+            or type(cfg['on']) is not bool
+            or type(cfg['mode']) is not int or not -1 <= cfg['mode'] <= 9
+            or type(cfg['level']) is not int or not 1 <= cfg['level'] <= 4
+            or not isinstance(cfg['color'], list) or len(cfg['color']) != 3
+            or not all(type(v) is int and 0 <= v <= 255 for v in cfg['color'])):
+        raise ValueError('灯光参数无效')
+    return cfg
+
+
+def rgb_status():
+    try:
+        cfg = rgb_validate(json.loads(RGB_STATE.read_text()))
+        saved = True
+    except (OSError, ValueError):
+        cfg, saved = RGB_DEFAULT, False
+    try:
+        available = rgb_node().exists()
+    except (OSError, RuntimeError):
+        available = False
+    return dict(**cfg, saved=saved, available=available)
+
+
+def rgb_reports(cfg):
+    rgb_validate(cfg)
+    def report(code):
+        # The leading zero is the hidraw report ID, not part of the 64 USB bytes.
+        buf = bytearray(65)
+        buf[1:5] = bytes([0xb8, 0x3f, 1, code])
+        buf[-2:] = b'\x3f\xb8'
+        return buf
+    power = report(0xfd)
+    power[5:8] = bytes([cfg['on'], 5, cfg['level']])
+    if not cfg['on']:
+        return [power]
+    if cfg['mode'] == -1:
+        effect = report(0xfe)
+        effect[9:11] = b'\xfe\xfe'
+        effect[13:16] = bytes(cfg['color'])
+    else:
+        # OneXConsole X1/h.java, standalone preset picker.
+        effect = report(cfg['mode'])
+        effect[6] = 2
+    return [power, effect]
+
+
+def rgb_apply(cfg):
+    reports = rgb_reports(cfg)
+    node = rgb_node()
+    RGB_STATE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile('w', dir=RGB_STATE.parent, delete=False) as tmp:
+        path = Path(tmp.name)
+    try:
+        path.write_text(json.dumps(cfg))
+        with node.open('r+b', buffering=0) as dev:
+            for packet in reports:
+                if os.write(dev.fileno(), packet) != len(packet):
+                    raise OSError('手柄灯效指令写入不完整')
+                time.sleep(.25)
+        os.replace(path, RGB_STATE)
+    finally:
+        path.unlink(missing_ok=True)
+
+
 def status():
     try: side={'0':'逆时针 90°','1':'顺时针 90°'}.get(HALL.read_text().strip(),'未知')
     except OSError: side='未检测到'
@@ -37,7 +122,7 @@ def status():
         data=telemetry()
     except Exception as e:
         data=dict(profile='温控暂不可用',curve='',rpm='—',pwm='—',temp='—',warning=str(e))
-    return dict(data,side=side,enabled=enabled,ready=ready)
+    return dict(data,rgb=rgb_status(),side=side,enabled=enabled,ready=ready)
 def write(text):
     with tempfile.NamedTemporaryFile('w',dir=OVERRIDE.parent,delete=False) as f:
         f.write(text)
@@ -93,7 +178,8 @@ class Plugin:
         return await asyncio.to_thread(status)
     async def change(self,key,value):
         async with self.lock:
-            if key=='fan': await asyncio.to_thread(fan,value)
+            if key=='rgb': await asyncio.to_thread(rgb_apply,value)
+            elif key=='fan': await asyncio.to_thread(fan,value)
             elif key=='screen': await asyncio.to_thread(screen,value)
             else: raise ValueError('未知操作')
             return await self.status()

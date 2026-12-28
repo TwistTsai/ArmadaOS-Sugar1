@@ -1,0 +1,15 @@
+[Desktops]
+Id_1=2b51b722-ec9d-4c88-8f0e-a993fde76be1
+Number=1
+Rows=1
+
+[Tiling][2b51b722-ec9d-4c88-8f0e-a993fde76be1][22d01166-0af2-4d9d-8a20-d5bf82b63118]
+padding=4
+tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
+
+[Tiling][2b51b722-ec9d-4c88-8f0e-a993fde76be1][9c7a5188-4f9c-499d-a87e-04fbd845672e]
+padding=4
+tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
+
+[Xwayland]
+Scale=2

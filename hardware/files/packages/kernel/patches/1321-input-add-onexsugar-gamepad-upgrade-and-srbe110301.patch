@@ -1,0 +1,631 @@
+From: virtudude <virtudude@protonmail.com>
+Subject: [PATCH] input: add Sugar 1 gamepad upgrade and srbe110301 drivers
+
+Add mainline drivers for the ONEXSUGAR Sugar 1 gamepad MCU power, boot
+mode and Hall sensor control (xbox,gamepad-upgrade) and the side
+volume-up, volume-down and push buttons (srbe110301).
+
+The gamepad driver exposes gamepad_status, mcu_power_on and upgrade_mode
+sysfs attributes and reports Hall transitions as KEY_F22/KEY_F23 taps.
+The side-button driver exposes KEY_VOLUMEUP, KEY_VOLUMEDOWN and KEY_MUTE
+and combines the two volume inputs into repeated rotary steps.
+---
+--- a/drivers/input/misc/Kconfig
++++ b/drivers/input/misc/Kconfig
+@@ -1032,3 +1032,26 @@
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called konkr_sysbtn.
+ 
++config INPUT_ONEXSUGAR_GAMEPAD_UPGRADE
++	tristate "ONEXSUGAR Sugar 1 gamepad upgrade/power control"
++	depends on GPIOLIB
++	help
++	  Driver for the gamepad MCU power, boot mode and Hall sensor GPIOs
++	  on the ONEXSUGAR Sugar 1 handheld. It exposes gamepad_status,
++	  mcu_power_on and upgrade_mode sysfs attributes and reports Hall
++	  sensor transitions as KEY_F22/KEY_F23 taps.
++
++	  To compile this driver as a module, choose M here: the module
++	  will be called onexsugar-gamepad-upgrade.
++
++config INPUT_SRBE110301
++	tristate "ONEXSUGAR Sugar 1 srbe110301 side buttons"
++	depends on GPIOLIB
++	help
++	  Driver for the GPIO-backed volume-up, volume-down and push buttons
++	  on the ONEXSUGAR Sugar 1 handheld.
++
++	  To compile this driver as a module, choose M here: the module
++	  will be called srbe110301.
++
++endif
+--- a/drivers/input/misc/Makefile
++++ b/drivers/input/misc/Makefile
+@@ -98,3 +98,5 @@
+ obj-$(CONFIG_INPUT_XEN_KBDDEV_FRONTEND)	+= xen-kbdfront.o
+ obj-$(CONFIG_INPUT_YEALINK)		+= yealink.o
+ obj-$(CONFIG_INPUT_IDEAPAD_SLIDEBAR)	+= ideapad_slidebar.o
++obj-$(CONFIG_INPUT_ONEXSUGAR_GAMEPAD_UPGRADE)	+= onexsugar-gamepad-upgrade.o
++obj-$(CONFIG_INPUT_SRBE110301)		+= srbe110301.o
+--- /dev/null
++++ b/drivers/input/misc/onexsugar-gamepad-upgrade.c
+@@ -0,0 +1,265 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * ONEXSUGAR Sugar 1 gamepad MCU power and Hall sensor driver
++ *
++ * The gamepad MCU is powered and reset through GPIOs. This driver powers
++ * the MCU up at probe time, exposes power/boot/Hall controls through sysfs,
++ * and reports Hall sensor transitions as KEY_F22/KEY_F23 taps so userspace
++ * can remap the controls when the gamepad is flipped.
++ */
++
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/input.h>
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/timer.h>
++
++#define GAMEPAD_UPGRADE_DEBOUNCE_MS	100
++
++struct gamepad_upgrade {
++	struct device *dev;
++	struct gpio_desc *power_gpio;
++	struct gpio_desc *boot_gpio;
++	struct gpio_desc *system_status_gpio;
++	struct gpio_desc *hal_key_gpio;
++	struct input_dev *input;
++	struct timer_list debounce_timer;
++	bool suspended;
++};
++
++static void gamepad_upgrade_report_tap(struct input_dev *input, unsigned int code)
++{
++	input_event(input, EV_KEY, code, 1);
++	input_sync(input);
++	input_event(input, EV_KEY, code, 0);
++	input_sync(input);
++}
++
++static void gamepad_upgrade_debounce(struct timer_list *t)
++{
++	struct gamepad_upgrade *gp = timer_container_of(gp, t, debounce_timer);
++	int value;
++
++	if (gp->suspended)
++		return;
++
++	value = gpiod_get_value(gp->hal_key_gpio);
++	if (value < 0) {
++		dev_err(gp->dev, "failed to read Hall GPIO: %d\n", value);
++		return;
++	}
++
++	gamepad_upgrade_report_tap(gp->input, value ? KEY_F22 : KEY_F23);
++	dev_dbg(gp->dev, "Hall GPIO changed: %d\n", value);
++}
++
++static irqreturn_t gamepad_upgrade_hal_irq(int irq, void *data)
++{
++	struct gamepad_upgrade *gp = data;
++
++	mod_timer(&gp->debounce_timer,
++		  jiffies + msecs_to_jiffies(GAMEPAD_UPGRADE_DEBOUNCE_MS));
++	return IRQ_HANDLED;
++}
++
++static ssize_t gamepad_status_show(struct device *dev,
++				   struct device_attribute *attr, char *buf)
++{
++	struct gamepad_upgrade *gp = dev_get_drvdata(dev);
++	int value;
++
++	value = gpiod_get_value_cansleep(gp->hal_key_gpio);
++	if (value < 0)
++		return value;
++
++	return sysfs_emit(buf, "%d\n", value);
++}
++static DEVICE_ATTR_RO(gamepad_status);
++
++static ssize_t mcu_power_on_show(struct device *dev,
++				 struct device_attribute *attr, char *buf)
++{
++	struct gamepad_upgrade *gp = dev_get_drvdata(dev);
++	int value;
++
++	value = gpiod_get_value_cansleep(gp->power_gpio);
++	if (value < 0)
++		return value;
++
++	return sysfs_emit(buf, "%d\n", value);
++}
++
++static ssize_t mcu_power_on_store(struct device *dev,
++				  struct device_attribute *attr,
++				  const char *buf, size_t count)
++{
++	struct gamepad_upgrade *gp = dev_get_drvdata(dev);
++	int value, ret;
++
++	ret = kstrtoint(buf, 10, &value);
++	if (ret)
++		return ret;
++	if (value != 0 && value != 1)
++		return -EINVAL;
++
++	/* The power GPIO is active-low: 0 powers the MCU on, 1 powers it off. */
++	gpiod_set_value_cansleep(gp->power_gpio, value ? 0 : 1);
++	return count;
++}
++static DEVICE_ATTR_RW(mcu_power_on);
++
++static ssize_t upgrade_mode_show(struct device *dev,
++				 struct device_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "Upgrade mode GPIOs configured\n");
++}
++
++static ssize_t upgrade_mode_store(struct device *dev,
++				  struct device_attribute *attr,
++				  const char *buf, size_t count)
++{
++	struct gamepad_upgrade *gp = dev_get_drvdata(dev);
++	int value, ret;
++
++	ret = kstrtoint(buf, 10, &value);
++	if (ret)
++		return ret;
++	if (value != 0 && value != 1)
++		return -EINVAL;
++
++	/* Power-cycle the MCU with the boot pin set to the requested mode. */
++	gpiod_set_value_cansleep(gp->power_gpio, 1);
++	msleep(10);
++	gpiod_set_value_cansleep(gp->boot_gpio, value);
++	gpiod_set_value_cansleep(gp->power_gpio, 0);
++
++	return count;
++}
++static DEVICE_ATTR_RW(upgrade_mode);
++
++static struct attribute *gamepad_upgrade_attrs[] = {
++	&dev_attr_gamepad_status.attr,
++	&dev_attr_mcu_power_on.attr,
++	&dev_attr_upgrade_mode.attr,
++	NULL,
++};
++
++static const struct attribute_group gamepad_upgrade_group = {
++	.attrs = gamepad_upgrade_attrs,
++};
++
++static int gamepad_upgrade_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct gamepad_upgrade *gp;
++	int irq, ret;
++
++	gp = devm_kzalloc(dev, sizeof(*gp), GFP_KERNEL);
++	if (!gp)
++		return -ENOMEM;
++	gp->dev = dev;
++	platform_set_drvdata(pdev, gp);
++
++	gp->power_gpio = devm_gpiod_get(dev, "gamepad-power", GPIOD_OUT_LOW);
++	if (IS_ERR(gp->power_gpio))
++		return dev_err_probe(dev, PTR_ERR(gp->power_gpio),
++				     "failed to get gamepad power GPIO\n");
++
++	gp->boot_gpio = devm_gpiod_get(dev, "gamepad-boot", GPIOD_OUT_LOW);
++	if (IS_ERR(gp->boot_gpio))
++		return dev_err_probe(dev, PTR_ERR(gp->boot_gpio),
++				     "failed to get gamepad boot GPIO\n");
++
++	gp->system_status_gpio = devm_gpiod_get(dev, "system-status",
++						GPIOD_OUT_HIGH);
++	if (IS_ERR(gp->system_status_gpio))
++		return dev_err_probe(dev, PTR_ERR(gp->system_status_gpio),
++				     "failed to get system status GPIO\n");
++
++	gp->hal_key_gpio = devm_gpiod_get(dev, "hal-key", GPIOD_IN);
++	if (IS_ERR(gp->hal_key_gpio))
++		return dev_err_probe(dev, PTR_ERR(gp->hal_key_gpio),
++				     "failed to get Hall key GPIO\n");
++
++	gp->input = devm_input_allocate_device(dev);
++	if (!gp->input)
++		return -ENOMEM;
++
++	gp->input->name = "Gamepad";
++	gp->input->phys = "gamepad_upgrade/input0";
++	input_set_capability(gp->input, EV_KEY, KEY_F22);
++	input_set_capability(gp->input, EV_KEY, KEY_F23);
++
++	ret = input_register_device(gp->input);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to register input device\n");
++
++	irq = gpiod_to_irq(gp->hal_key_gpio);
++	if (irq < 0)
++		return dev_err_probe(dev, irq, "failed to get Hall IRQ\n");
++
++	timer_setup(&gp->debounce_timer, gamepad_upgrade_debounce, 0);
++
++	ret = devm_request_threaded_irq(dev, irq, NULL, gamepad_upgrade_hal_irq,
++					IRQF_TRIGGER_RISING |
++					IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
++					"hal_key", gp);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to request Hall IRQ\n");
++
++	ret = devm_device_add_group(dev, &gamepad_upgrade_group);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to add sysfs attributes\n");
++
++	return 0;
++}
++
++static void gamepad_upgrade_remove(struct platform_device *pdev)
++{
++	struct gamepad_upgrade *gp = platform_get_drvdata(pdev);
++
++	timer_shutdown_sync(&gp->debounce_timer);
++}
++
++static int gamepad_upgrade_suspend(struct device *dev)
++{
++	struct gamepad_upgrade *gp = dev_get_drvdata(dev);
++
++	gp->suspended = true;
++	return 0;
++}
++
++static int gamepad_upgrade_resume(struct device *dev)
++{
++	struct gamepad_upgrade *gp = dev_get_drvdata(dev);
++
++	gp->suspended = false;
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(gamepad_upgrade_pm_ops,
++				gamepad_upgrade_suspend,
++				gamepad_upgrade_resume);
++
++static const struct of_device_id gamepad_upgrade_of_match[] = {
++	{ .compatible = "xbox,gamepad-upgrade" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, gamepad_upgrade_of_match);
++
++static struct platform_driver gamepad_upgrade_driver = {
++	.driver = {
++		.name = "gamepad_upgrade",
++		.of_match_table = gamepad_upgrade_of_match,
++		.pm = pm_sleep_ptr(&gamepad_upgrade_pm_ops),
++	},
++	.probe = gamepad_upgrade_probe,
++	.remove = gamepad_upgrade_remove,
++};
++module_platform_driver(gamepad_upgrade_driver);
++
++MODULE_DESCRIPTION("ONEXSUGAR Sugar 1 gamepad upgrade/power driver");
++MODULE_LICENSE("GPL");
+--- /dev/null
++++ b/drivers/input/misc/srbe110301.c
+@@ -0,0 +1,311 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * ONEXSUGAR Sugar 1 side button / rotary control driver
++ *
++ * Three GPIO-backed buttons (volume up, volume down, push) are exposed as
++ * KEY_VOLUMEUP, KEY_VOLUMEDOWN and KEY_MUTE. Volume-up/down transitions are
++ * also combined to report rotary-style repeated volume steps, matching the
++ * vendor driver behavior.
++ */
++
++#include <linux/gpio/consumer.h>
++#include <linux/input.h>
++#include <linux/interrupt.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/workqueue.h>
++
++#define SRBE110301_MAX_BUTTONS		4
++#define SRBE110301_WORK_DELAY		4
++#define SRBE110301_REQUEUE_DELAY	2
++#define SRBE110301_REPEAT_WINDOW		25
++
++enum srbe110301_source {
++	SRBE110301_SOURCE_UP = 0,
++	SRBE110301_SOURCE_DOWN = 1,
++	SRBE110301_SOURCE_PUSH = 2,
++};
++
++struct srbe110301_button {
++	struct gpio_desc *gpio;
++	int irq;
++	u32 source;
++	const char *label;
++};
++
++struct srbe110301 {
++	struct device *dev;
++	struct input_dev *input;
++	struct srbe110301_button buttons[SRBE110301_MAX_BUTTONS];
++	unsigned long present;
++	bool down_pressed;
++	bool suspended;
++	unsigned long last_jiffies;
++	unsigned int down_count;
++	unsigned int clockwise;
++	unsigned int anticlockwise;
++	struct delayed_work work;
++};
++
++static void srbe110301_report_tap(struct input_dev *input, unsigned int code)
++{
++	input_event(input, EV_KEY, code, 1);
++	input_sync(input);
++	input_event(input, EV_KEY, code, 0);
++	input_sync(input);
++}
++
++static void srbe110301_work(struct work_struct *work)
++{
++	struct srbe110301 *srbe = container_of(work, struct srbe110301,
++					       work.work);
++	unsigned int *counter;
++	int raw_up, raw_down;
++
++	raw_up = gpiod_get_raw_value(srbe->buttons[SRBE110301_SOURCE_UP].gpio);
++	raw_down = gpiod_get_raw_value(srbe->buttons[SRBE110301_SOURCE_DOWN].gpio);
++
++	if (srbe->down_pressed)
++		counter = (raw_up == raw_down) ? &srbe->anticlockwise
++					      : &srbe->clockwise;
++	else
++		counter = (raw_up == raw_down) ? &srbe->clockwise
++					      : &srbe->anticlockwise;
++
++	(*counter)++;
++
++	if (srbe->clockwise <= 1 && srbe->anticlockwise < 2) {
++		queue_delayed_work(system_wq, &srbe->work,
++				   SRBE110301_REQUEUE_DELAY);
++		return;
++	}
++
++	dev_dbg(srbe->dev, "clockwise=%u anticlockwise=%u\n",
++		srbe->clockwise, srbe->anticlockwise);
++
++	if (!srbe->suspended) {
++		unsigned int code = (srbe->clockwise <= srbe->anticlockwise) ?
++				    KEY_VOLUMEUP : KEY_VOLUMEDOWN;
++
++		srbe110301_report_tap(srbe->input, code);
++		srbe110301_report_tap(srbe->input, code);
++	}
++
++	srbe->clockwise = 0;
++	srbe->anticlockwise = 0;
++}
++
++static irqreturn_t srbe110301_up_irq(int irq, void *data)
++{
++	struct srbe110301 *srbe = data;
++
++	srbe->down_pressed = false;
++	return IRQ_HANDLED;
++}
++
++static irqreturn_t srbe110301_down_irq(int irq, void *data)
++{
++	struct srbe110301 *srbe = data;
++
++	srbe->down_pressed = true;
++
++	if (srbe->down_count == 0 ||
++	    time_after(jiffies, srbe->last_jiffies + SRBE110301_REPEAT_WINDOW))
++		queue_delayed_work(system_wq, &srbe->work,
++				   SRBE110301_WORK_DELAY);
++
++	srbe->down_count++;
++	if (srbe->down_count > 99)
++		srbe->down_count = 10;
++	srbe->last_jiffies = jiffies;
++
++	return IRQ_HANDLED;
++}
++
++static irqreturn_t srbe110301_push_irq(int irq, void *data)
++{
++	struct srbe110301 *srbe = data;
++
++	if (srbe->suspended)
++		return IRQ_HANDLED;
++
++	srbe110301_report_tap(srbe->input, KEY_MUTE);
++	return IRQ_HANDLED;
++}
++
++static const struct srbe110301_irq_desc {
++	irqreturn_t (*handler)(int, void *);
++	unsigned long flags;
++	const char *name;
++} srbe110301_irqs[] = {
++	[SRBE110301_SOURCE_UP] = {
++		.handler = srbe110301_up_irq,
++		.flags = IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
++		.name = "srbe110301-irq-up",
++	},
++	[SRBE110301_SOURCE_DOWN] = {
++		.handler = srbe110301_down_irq,
++		.flags = IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING,
++		.name = "srbe110301-irq-down",
++	},
++	[SRBE110301_SOURCE_PUSH] = {
++		.handler = srbe110301_push_irq,
++		.flags = IRQF_TRIGGER_FALLING,
++		.name = "srbe110301-irq-push",
++	},
++};
++
++static int srbe110301_parse_dt(struct srbe110301 *srbe, struct device *dev)
++{
++	struct device_node *child;
++	int count = 0;
++
++	for_each_available_child_of_node(dev->of_node, child)
++		count++;
++
++	if (!count)
++		return -ENODEV;
++	if (count > SRBE110301_MAX_BUTTONS)
++		return -EINVAL;
++
++	for_each_available_child_of_node(dev->of_node, child) {
++		struct srbe110301_button *button;
++		u32 source;
++		int ret;
++
++		ret = of_property_read_u32(child, "srbe110301-sources", &source);
++		if (ret) {
++			of_node_put(child);
++			return ret;
++		}
++		if (source >= ARRAY_SIZE(srbe110301_irqs)) {
++			of_node_put(child);
++			return -EINVAL;
++		}
++		if (test_and_set_bit(source, &srbe->present)) {
++			of_node_put(child);
++			return -EINVAL;
++		}
++
++		button = &srbe->buttons[source];
++
++		button->gpio = devm_fwnode_gpiod_get(dev, &child->fwnode,
++						     "irq", GPIOD_IN,
++						     "srbe110301");
++		if (IS_ERR(button->gpio)) {
++			ret = PTR_ERR(button->gpio);
++			of_node_put(child);
++			return ret;
++		}
++
++		of_property_read_string(child, "label", &button->label);
++		button->source = source;
++	}
++
++	return 0;
++}
++
++static int srbe110301_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct srbe110301 *srbe;
++	int ret, i;
++
++	srbe = devm_kzalloc(dev, sizeof(*srbe), GFP_KERNEL);
++	if (!srbe)
++		return -ENOMEM;
++	srbe->dev = dev;
++	platform_set_drvdata(pdev, srbe);
++
++	ret = srbe110301_parse_dt(srbe, dev);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to parse device tree\n");
++
++	srbe->input = devm_input_allocate_device(dev);
++	if (!srbe->input)
++		return -ENOMEM;
++
++	srbe->input->name = "srbe110301";
++	srbe->input->phys = "srbe110301/input0";
++	input_set_capability(srbe->input, EV_KEY, KEY_VOLUMEUP);
++	input_set_capability(srbe->input, EV_KEY, KEY_VOLUMEDOWN);
++	input_set_capability(srbe->input, EV_KEY, KEY_MUTE);
++
++	ret = input_register_device(srbe->input);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to register input device\n");
++
++	INIT_DELAYED_WORK(&srbe->work, srbe110301_work);
++
++	for (i = 0; i < ARRAY_SIZE(srbe->buttons); i++) {
++		struct srbe110301_button *button = &srbe->buttons[i];
++		const struct srbe110301_irq_desc *desc =
++			&srbe110301_irqs[button->source];
++
++		if (!test_bit(i, &srbe->present))
++			continue;
++
++		button->irq = gpiod_to_irq(button->gpio);
++		if (button->irq < 0)
++			return dev_err_probe(dev, button->irq,
++					     "failed to get IRQ for %s\n", desc->name);
++
++		ret = devm_request_threaded_irq(dev, button->irq, NULL,
++						desc->handler,
++						desc->flags | IRQF_ONESHOT,
++						desc->name, srbe);
++		if (ret)
++			return dev_err_probe(dev, ret,
++					     "failed to request IRQ %s\n", desc->name);
++	}
++
++	return 0;
++}
++
++static void srbe110301_remove(struct platform_device *pdev)
++{
++	struct srbe110301 *srbe = platform_get_drvdata(pdev);
++
++	cancel_delayed_work_sync(&srbe->work);
++}
++
++static int srbe110301_suspend(struct device *dev)
++{
++	struct srbe110301 *srbe = dev_get_drvdata(dev);
++
++	srbe->suspended = true;
++	return 0;
++}
++
++static int srbe110301_resume(struct device *dev)
++{
++	struct srbe110301 *srbe = dev_get_drvdata(dev);
++
++	srbe->suspended = false;
++	return 0;
++}
++
++static DEFINE_SIMPLE_DEV_PM_OPS(srbe110301_pm_ops,
++				srbe110301_suspend,
++				srbe110301_resume);
++
++static const struct of_device_id srbe110301_of_match[] = {
++	{ .compatible = "srbe110301" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, srbe110301_of_match);
++
++static struct platform_driver srbe110301_driver = {
++	.driver = {
++		.name = "srbe110301",
++		.of_match_table = srbe110301_of_match,
++		.pm = pm_sleep_ptr(&srbe110301_pm_ops),
++	},
++	.probe = srbe110301_probe,
++	.remove = srbe110301_remove,
++};
++module_platform_driver(srbe110301_driver);
++
++MODULE_DESCRIPTION("ONEXSUGAR Sugar 1 srbe110301 side button driver");
++MODULE_LICENSE("GPL");

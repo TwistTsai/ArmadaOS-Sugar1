@@ -2,11 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 test -z "${PYTHONOPTIMIZE:-}"
-for f in *.sh installer/*.sh installer/tree/usr/lib/sugar1-r10/* overlay/home/.local/lib/sugar1/plasma-bus; do bash -n "$f"; done
+for f in *.sh installer/*.sh installer/tree/usr/lib/sugar1-r11/* overlay/home/.local/lib/sugar1/plasma-bus; do bash -n "$f"; done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat installer/{base,installer}.inc > "$tmp/install.py"
-cp installer/{layout.json,test.py} "$tmp/"
+cp installer/{layout.json,installed.json,test.py} "$tmp/"
 (cd "$tmp"; python3 test.py)
 python3 - <<'PY'
 from pathlib import Path
@@ -30,4 +30,10 @@ touch "$tmp/usr/share/icons/Breeze/cursors/left_ptr"
 HOME="$tmp" python3 transparent.py "$tmp"
 test -s "$tmp/.icons/SugarInvisible/cursors/left_ptr"
 python3 -B tests/touch.py
+python3 -B tests/main_mobile.py
+python3 -B tests/fold.py
+python3 -B tests/rgb.py
+python3 -B tests/plugin_rgb.py
+python3 -B tests/r11.py
+python3 -B tests/release.py
 echo 'Offline checks passed'

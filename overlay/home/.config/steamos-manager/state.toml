@@ -4,4 +4,4 @@ version = 1
 
 [session_manager]
 default_login_mode = "Game"
-desktop_session = "armada-plasma.desktop"
+desktop_session = "armada-plasma-mobile.desktop"

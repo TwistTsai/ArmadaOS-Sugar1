@@ -1,4 +1,4 @@
-# R10: deploy prebuilt images, never the live SD's mutable deployment.
+# R11: deploy prebuilt images, never the live SD's mutable deployment.
 DIR=Path(__file__).resolve().parent
 SOURCE='/dev/mmcblk0p4'
 COMMIT='72af4ef40561ebe7484065b9627c5f9d47ca468574ae86db39b9b7722af46e3d'
@@ -7,15 +7,63 @@ BOOT_UUID='dde7948b-cd9a-4558-a82e-edc629b973be'
 ESP_UUID='5831-5347'
 def need(ok,reason):
     if not ok: raise Error(reason)
+FILESYSTEMS = {
+    16: ('vfat', 'ARMADA', ESP_UUID),
+    17: ('ext4', 'boot', BOOT_UUID),
+    18: ('btrfs', 'root', ROOT_UUID),
+}
+
 def sugar_plan(t):
+    need(t.device == '/dev/sda' and t.sector_size == 4096, 'Expected Sugar 1 4Kn UFS')
+    need(not set(t.unused).intersection(range(1,19)) or len(t.parts)==15, "Conflicting partition entries")
+    need(len(t.parts) in (15,18), 'Expected stock GPT or exactly three ArmadaOS partitions')
+    stock = json.loads((DIR/'layout.json').read_text())['blockdevices'][0]['children']
+    for n,(actual,ref) in enumerate(zip(t.parts,stock),1):
+        need(actual.number == n and actual.name == ref['partlabel'] and actual.type == ref['parttype']
+             and actual.start*4096 == ref["start"]*512, f'Unexpected GPT entry sda{n}')
+        if n < 15:
+            need((actual.end-actual.start)*4096 == ref['size'], f'Unexpected size sda{n}')
     u,tail=t.layout()
-    need(t.device=='/dev/sda' and t.sector_size==4096 and not tail and t.info()['mode']=='fresh','Expected unmodified 4Kn Android disk')
-    need([p.name for p in t.parts]==['ssd','persist','misc','keystore','frp','SN','PSN','SXA','SXB','super','vbmeta_system_a','vbmeta_system_b','metadata','rawdump','userdata'],'Unexpected GPT')
-    need(u.number==15 and u.start*4096==40460864*512 and (u.end-u.start)*4096==486660583424 and u.type=='1b81e7e6-f50d-419b-a739-2aeef8da3335','Unexpected userdata geometry')
-    need(t.info()['android_min_gib']==8,'Unexpected Android minimum')
-    p=Plan.make(t,58)
-    need([x.number for x in p.create]==[16,17,18] and not p.remove and p.operation=='fresh','Unexpected partition plan')
-    return p
+    original_end = u.start + stock[14]['size']//4096
+    original = replace(u, end=original_end)
+    need(original_end<=t.last+1 and t.entry_count>=18, 'Invalid GPT bounds')
+    stock_table = replace(t,parts=t.parts[:14]+(original,))
+    expected = Plan.make(stock_table,58)
+    if len(t.parts)==15:
+        need(not tail and u==original and expected.operation=='fresh','Unexpected Android userdata geometry')
+        return expected
+    need(tail==t.parts[15:] and u.end==expected.userdata_end, 'Unsupported userdata or partition order')
+    for actual,ref in zip(tail,expected.create):
+        need(replace(actual,uuid='',attrs='')==ref, f'Unexpected ArmadaOS partition sda{ref.number}')
+    # Only reuse exact existing targets. Never pass an occupied disk to Plan.make.
+    return Plan(t,'reinstall',u,u.end,(),tail)
+
+def check_filesystem(node,n):
+    fields=dict(line.split('=',1) for line in output('blkid','-p','-o','export',node).splitlines() if '=' in line)
+    actual=(fields.get('TYPE'),fields.get('LABEL'),fields.get('UUID','').lower())
+    kind,label,uuid=FILESYSTEMS[n]
+    need(actual==(kind,label,uuid.lower()), f'Unexpected filesystem, label or UUID on {node}')
+
+def check_targets(plan,identify=False):
+    plan.verify_kernel()
+    require_idle(replace(plan,remove=plan.create))
+    for part in plan.create:
+        node=part_node(plan.table.device,part.number)
+        # Btrfs mounts can use anonymous major/minor numbers in mountinfo.
+        need(not output('lsblk','-dnro','MOUNTPOINTS',node), f'{node} is mounted')
+        if identify:
+            check_filesystem(node,part.number)
+
+def check_plan(plan):
+    dev=plan.table.device
+    refuse_boot_disk(dev)
+    need(read_table(dev)==plan.table, 'Partition table changed')
+    if plan.operation=='reinstall':
+        check_targets(plan,identify=True)
+    else:
+        need(plan.operation=='fresh','Unknown operation')
+        require_idle(plan)
+
 def sha_range(dev,start,length):
     h=hashlib.sha256()
     with open(dev,'rb') as f:
@@ -55,9 +103,10 @@ def configure(target):
     mask.parent.mkdir(parents=True,exist_ok=True)
     if mask.is_symlink():mask.unlink()
     mask.symlink_to('/dev/null')
-def install(plan,items):
+def prepare_fresh(plan):
+    need(plan.operation=='fresh','Fresh partitioning only')
     dev=plan.table.device
-    backup=Path('/boot/efi/SUGAR1-R10-backup')
+    backup=Path('/boot/efi/SUGAR1-R11-backup')
     backup.mkdir(exist_ok=True)
     need(not (backup/'gpt.bin').exists(),'GPT backup already exists. Inspect previous attempt before continuing.')
     run('sgdisk','--backup='+str(backup/'gpt.bin'),dev)
@@ -65,34 +114,64 @@ def install(plan,items):
     (backup/'before.sfdisk').write_text(output('sfdisk','--dump',dev)+'\n')
     (backup/'plan.sfdisk').write_text(plan.script())
     os.sync()
-    refuse_boot_disk(dev)
-    require_idle(plan)
-    need(read_table(dev)==plan.table,'Partition table changed')
+    check_plan(plan)
     plan.write()
     run('partprobe',dev)
     run('udevadm','settle')
     plan.verify(read_table(dev))
-    plan.verify_kernel()
-    require_idle(replace(plan,remove=plan.create))
+    check_targets(plan)
+
+def deploy(plan,items):
+    dev=plan.table.device
+    need([i['number'] for i in items]==[16,17,18],'Unexpected targets')
     for item in reversed(items):
         n=item['number']
         node=part_node(dev,n)
+        if plan.operation=='reinstall':
+            need(read_table(dev)==plan.table,'GPT changed during reinstall')
+            check_targets(plan)
+            check_filesystem(node,n)
         print('Installing and checking',node,flush=True)
         extract(SOURCE,item,node)
-        need(output('blkid','-p','-s','UUID','-o','value',node).upper()=={16:ESP_UUID,17:BOOT_UUID,18:ROOT_UUID}[n].upper(),'Filesystem UUID mismatch')
+        check_filesystem(node,n)
         if n==18:
             with mounted(node) as root:
                 run('btrfs','filesystem','resize','max',root)
                 configure(root)
                 os.sync()
-    # Only invalidate Android data after the new system has passed readback.
-    run('dd','if=/dev/zero','of='+part_node(dev,15),'bs=1M','count=8','conv=fsync','status=none')
+            run('udevadm','settle')
+
+def install(plan,items):
+    need(plan==sugar_plan(plan.table),'Unexpected installation plan')
+    check_plan(plan)
+    if plan.operation=='fresh':
+        prepare_fresh(plan)
+        deploy(plan,items)
+        run('dd','if=/dev/zero','of='+part_node(plan.table.device,15),'bs=1M','count=8','conv=fsync','status=none')
+    elif plan.operation=='reinstall':
+        deploy(plan,items)
+        need(read_table(plan.table.device)==plan.table,'GPT changed during reinstall')
+        print('REINSTALL COMPLETE. GPT unchanged. Android partitions preserved.')
+    else:
+        raise Error('Unknown operation')
     os.sync()
     print('INSTALL COMPLETE. Power off. Remove SD. OpenABL: Linux / Internal. Volume Up: Android.',flush=True)
+
+def confirm(plan,command):
+    if command=='check':
+        print('CHECK OK. No partitions written.')
+        return False
+    reinstall=plan.operation=='reinstall'
+    expected='reinstall' if reinstall else 'install'
+    need(command==expected, 'Layout mismatch. Use '+('REINSTALL for existing ArmadaOS' if reinstall else 'SETUP for stock Android'))
+    need(sys.stdin.isatty(),'Interactive terminal required')
+    phrases=('ERASE ARMADAOS','REINSTALL 16-18') if reinstall else ('ERASE ANDROID DATA','INSTALL 58')
+    return all(input(f'Type {p} to confirm (Enter cancels): ')==p for p in phrases)
+
 def main():
     need(os.geteuid()==0,'Run as root')
     need(Path('/sys/firmware/devicetree/base/model').read_bytes().rstrip(b'\0')==b'ONEXSUGAR Sugar 1','Wrong device')
-    need('s.r=8s' in Path('/proc/cmdline').read_text().split(),'Boot R10 SD installer first')
+    need('s.r=8s' in Path('/proc/cmdline').read_text().split(),'Boot R11.1 SD installer first')
     need(output('findmnt','-nro','SOURCE','/sysroot').split('[')[0]=='/dev/mmcblk0p3','Unexpected boot drive')
     need(output('findmnt','-nro','SOURCE','/boot/efi')=='/dev/mmcblk0p1','Unexpected ESP')
     for cmd in 'sgdisk sfdisk blockdev partprobe udevadm zstd mount umount findmnt lsblk btrfs blkid dd bash systemd-inhibit'.split():
@@ -101,22 +180,24 @@ def main():
     refuse_boot_disk(dev)
     need(int(output('blockdev','--getsize64',dev))==507376566272,'Wrong UFS size')
     plan=sugar_plan(read_table(dev))
-    require_idle(plan)
-    print(plan.script(),flush=True)
-    print('ONEXSUGAR Sugar 1 | Android userdata: 58 GiB | ArmadaOS: %.2f GiB'%((plan.create[-1].end-plan.create[0].start)*4096/GIB))
-    print('DANGER: installing ERASES ALL ANDROID USER DATA. Back up first. GPT backup does NOT restore Android data.')
-    print('安装将恢复 Android 出厂设置，清空应用和个人数据。请先备份并连接电源。')
+    check_plan(plan)
+    if plan.operation=='reinstall':
+        print('REINSTALL | 已识别 ArmadaOS，保留 GPT 与 Android sda1–15。')
+        print('重装会清空 ArmadaOS，含游戏、存档、用户文件和配置。请先备份。')
+        for part in plan.create:
+            print(part_node(dev,part.number),part.name,'%.2f GiB'%((part.end-part.start)*4096/GIB))
+    else:
+        print(plan.script(),flush=True)
+        print('SETUP | 首次安装，Android userdata 58 GiB，将清空 Android 用户数据。请先备份。')
     items=json.loads((DIR/'payload.json').read_text())
     with open('/run/armada-installer.lock','w') as lock,inhibit_sleep():
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         validate(SOURCE,items,plan)
-        if sys.argv[1:]==['check']: return
-        need(sys.argv[1:]==['install'] and sys.stdin.isatty(),'Interactive terminal required')
-        if input('Type ERASE ANDROID DATA to continue (Enter cancels): ')!='ERASE ANDROID DATA': return
-        if input('Final confirmation: type INSTALL 58 (Enter cancels): ')!='INSTALL 58': return
-        install(plan,items)
+        need(len(sys.argv)==2,'Expected one command')
+        if confirm(plan,sys.argv[1]):
+            install(plan,items)
 if __name__=='__main__':
     try: main()
     except (Exception,KeyboardInterrupt) as e:
-        print('STOPPED:',repr(e),'If GPT was written, remain on the SD system and inspect the backup. Do not boot internal storage.',file=sys.stderr)
+        print('STOPPED:',repr(e),'If interrupted during writing, stay on SD and inspect the installation log before rebooting.',file=sys.stderr)
         sys.exit(1)

@@ -28,6 +28,19 @@ files=(
  "$dep/usr/lib/armada/devices/defaults.conf"
 )
 for file in p3-root/$home/sugar1-tests/{0*.sh,common.sh,*.py}; do files+=("${file#p3-root/}"); done
+while IFS= read -r -d '' item; do
+    case "$item" in
+        home/*) files+=("$home/${item#home/}") ;;
+        etc/*) files+=("$dep/$item") ;;
+        var/*) files+=("$root/$item") ;;
+    esac
+done < <(find "$PORT/overlay" \( -type f -o -type l \) -printf '%P\0')
+files+=("$home/.local/share/icons/hicolor/48x48/apps/steam.png")
+for item in package.json plugin.json dist/index.js.map; do files+=("$home/homebrew/plugins/sugar1-controls/$item"); done
+for item in p3-root/"$home"/.config/systemd/user/*.wants/sugar1-* p3-root/"$dep"/etc/systemd/system/*.wants/sugar1-*; do
+    [[ -L "$item" ]] && files+=("${item#p3-root/}")
+done
+mapfile -t files < <(printf '%s\n' "${files[@]}" | sort -u)
 pattern=$(python3 - "${files[@]}" <<'PY'
 import sys
 root={}
@@ -35,11 +48,17 @@ for path in sys.argv[1:]:
  n=root
  for segment in path.split('/'): n=n.setdefault(segment,{})
 def paths(t):
- return '(|'+'|'.join('/'+s.replace('.',r'\.')+paths(x) for s,x in t.items())+')' if t else ''
+ return '(|'+'|'.join('/'+s.replace('.',r'\.').replace('+',r'\+')+paths(x) for s,x in t.items())+')' if t else ''
 print('^/(|'+paths(root)[3:-1]+')$')
 PY
 )
 mkdir -p readback
-bash ./btr restore -o --path-regex "$pattern" p3.img readback
-for file in "${files[@]}"; do cmp "p3-root/$file" "readback/$file"; done
+bash ./btr restore -o -S --path-regex "$pattern" p3.img readback
+for file in "${files[@]}"; do
+    if [[ -L "p3-root/$file" ]]; then
+        test "$(readlink "p3-root/$file")" = "$(readlink "readback/$file")"
+    else
+        cmp "p3-root/$file" "readback/$file"
+    fi
+done
 echo "Btrfs readback: ${#files[@]} files verified"

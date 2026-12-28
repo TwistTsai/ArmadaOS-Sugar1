@@ -1,31 +1,52 @@
-# ArmadaOS for ONEXSUGAR Sugar 1
+# ArmadaOS for ONEXSUGAR Sugar 1 · 0.1
 
-R10 是基于 ArmadaOS 76a0574 与 Linux 7.2.6 #17 的社区移植。开发基线为从 R8 安装到 UFS 后逐步升级的实机。R10 整卡镜像用于原厂分区设备首次安装，尚未用这份新镜像重新刷机。
+[安装与重装](docs/INSTALL.md) · [源码构建](docs/BUILD.md) · [硬件适配](hardware/README.md) · [灯光协议](docs/RGB.md) · [验证记录](docs/STATUS.md)
 
-**已装双系统的设备不要重复安装。安装会清空 Android 用户数据。** 请先阅读[安装和恢复](docs/INSTALL.md)。
+适用于 ONEXSUGAR Sugar 1（SM8650）的 ArmadaOS 社区移植。版本 0.1 汇总 R11 的系统配置和 R11.1 的双系统安装器。基于 [Armada 76a0574](https://github.com/armada-os/armada/tree/76a057478fab9e9ee40ccb396ae4323c67c221a4)、Linux 7.2.6 #17 和 Sugar Control 0.1.7。
 
-| 组件 | 当前行为 |
+## 使用体验
+
+| 功能 | 行为 |
 | --- | --- |
-| 大屏 | 默认进入 Steam Gamescope，随手柄翻转，触控同步 |
-| 小屏 | 默认关闭，由 Sugar Control 启动独立 Plasma Mobile 6.8.4 会话。Wayland 触摸、隐藏光标、简体拼音和英文键盘 |
-| 手柄 | 下右左上对应 A B X Y，心形键 Guide，返回键 KEY_RECORD。休眠前停止震动 |
-| Decky | Sugar Control 0.1.4 控制小屏和风扇曲线 |
-| 性能浮窗 | 保留系统默认预设。未取得独立 CPU 和 GPU 实测功耗 |
+| 大屏 | 默认进入 Steam 游戏模式。切换桌面后进入 Plasma Mobile，可从桌面返回游戏模式 |
+| 小屏 | 在游戏模式中展开开启、折叠关闭。允许手动切换，直到下一次折叠状态变化或重新进入游戏模式 |
+| 显示与触控 | 大小屏随手柄翻转，副屏使用独立 KWin 和 Wayland 多点触控。两屏使用 2 倍缩放、暗色主题和中英文键盘 |
+| 手柄 | 调整 ABXY 映射，心形键触发 Guide，返回键映射到 KEY_RECORD。支持休眠停振和唤醒恢复 |
+| Sugar Control | Decky 插件提供小屏开关、三档风扇策略、灯环开关、四档亮度、十个灯效预设和圆形色盘 |
 
-## 开发
+## 安装前
 
-没有全局 make 的本地主机可直接运行 `bash check.sh && bash release.sh`。同名成品需先归档。
+**这是源码仓库。** 完整镜像构建需要另备 R5b 基础系统、固件、工具和匹配的模块。仓库未附带整盘镜像、厂商固件、游戏或个人账户数据。可直接在 Linux 上运行源码检查和编译插件。
 
-在仓库根目录运行 `make check` 可离线测试分区计划、拒绝错误布局、校验移动桌面配置和透明光标。测试不访问块设备。使用 Node.js 22 和 npm 执行 `make plugin` 可重编 Decky 前端。
+| 安装卡命令 | 适用设备 | 数据变化 |
+| --- | --- | --- |
+| `CHECK` | 原厂 15 分区或本项目 18 分区布局 | 检查布局和载荷，只读 |
+| `SETUP` | 原厂 15 分区 | 修改 GPT，清空 Android 用户数据，为 Android 保留约 58 GiB |
+| `REINSTALL` | 已安装、与本项目匹配的 58 GiB Android 双系统布局 | 保留 GPT 和 Android，清空并重写 ArmadaOS 的 sda16–18 |
 
-完整镜像采用已准备好的 R5b OSTree 部署、SD 系统、内核及固件。Git 只保存移植代码、安装器、布局测试样本、插件和构建流程。单独克隆仓库不能还原基础系统。已有离线输入时执行 `make image`，详见[构建和复现](docs/BUILD.md)。
+安装前请备份资料，按[安装指南](docs/INSTALL.md)从 microSD 启动。R11.1 已通过离线镜像校验和实机分区样本测试，尚未在设备上执行重装。
 
-- `overlay/` 是内置系统的配置和用户服务，`stage.sh` 负责启用服务。
-- `drivers/` 包含内置手柄 xpad、hid-oxp 和副屏触控驱动源码。
-- `installer/` 生成内置文件系统、SD 启动文件和分区校验清单。
-- `plugin/` 包含 Sugar Control 的前后端、依赖锁和已构建前端。
-- [版本与回归范围](docs/STATUS.md)
+## 开发入口
+
+在 Linux 上使用 Bash、Python 3.11+、Node.js 22 和 npm。
+
+```bash
+git clone https://github.com/TwistTsai/ArmadaOS-Sugar1.git
+cd ArmadaOS-Sugar1
+bash check.sh
+(cd plugin && npm ci && npx tsc --noEmit && npm run build)
+node tests/rgb-ui.mjs
+```
+
+| 目录 | 内容 |
+| --- | --- |
+| [hardware/](hardware/) | 对应上游提交的设备树、11 个内核补丁、音频拓扑、UCM 和系统集成差异 |
+| [drivers/](drivers/) | xpad、hid-oxp、Sugar 1 触摸模块源码 |
+| [overlay/](overlay/) | 安装目标的系统配置、用户服务、触控桥、旋转与折叠控制 |
+| [plugin/](plugin/) | Sugar Control 的 Python 后端、React 前端和编译产物 |
+| [installer/](installer/) | SD 安装环境、分区识别、载荷写入与回读校验 |
+| [tests/](tests/) | 多点触控、双屏旋转、折叠、灯光协议和界面测试 |
 
 ## 来源与许可
 
-项目基于 [Armada](https://github.com/armada-os/armada/tree/76a0574)、Linux 及 [OpenABL](https://github.com/OpenHandheldCollective/OpenABL/tree/v1.3)。安装器复用了 Armada 的分区规划代码。保留[上游许可说明](docs/Armada-LICENSE.md)和驱动各自的 SPDX 标识，GPL v2 正文见 [COPYING](COPYING)。基础系统、硬件固件和 Android OTA 未随 Git 源码分发。
+本项目基于 [Armada](https://github.com/armada-os/armada)、Linux 及 [OpenABL](https://github.com/OpenHandheldCollective/OpenABL)。保留上游署名、源码中的 SPDX 标识和各组件的许可条款。参见 [COPYING](COPYING) 与 [Armada 许可说明](docs/Armada-LICENSE.md)。

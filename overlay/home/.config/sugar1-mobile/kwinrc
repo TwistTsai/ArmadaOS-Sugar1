@@ -1,3 +1,15 @@
+[Desktops]
+Id_1=0bf60c0e-85ed-4a32-ba71-46c7e6a9e769
+Number=1
+Rows=1
+
+[Tiling][0bf60c0e-85ed-4a32-ba71-46c7e6a9e769][22d01166-0af2-4d9d-8a20-d5bf82b63118]
+padding=4
+tiles={"layoutDirection":"horizontal","tiles":[{"width":0.25},{"width":0.5},{"width":0.25}]}
+
 [Wayland]
-VirtualKeyboardMode=2
 InputMethod=/usr/share/applications/org.kde.plasma.keyboard.desktop
+VirtualKeyboardMode=2
+
+[Xwayland]
+Scale=2

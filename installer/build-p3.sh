@@ -2,7 +2,7 @@
 set -euo pipefail
 
 WORK=$(realpath ..)
-IMAGE_BUILD="$WORK/r10"
+IMAGE_BUILD="$WORK/r11"
 P3_ROOT="$IMAGE_BUILD/p3-root"
 P3_IMG="$IMAGE_BUILD/p3.img"
 COMMIT="$(cat "$WORK/OSTREE_COMMIT")"

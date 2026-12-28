@@ -1,0 +1,4 @@
+profile=balanced
+desktop_profile=balanced
+gpu_level=auto
+manual_gpu_clock=834

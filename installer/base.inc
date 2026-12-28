@@ -251,6 +251,8 @@ class Plan:
         return f"Install the running Armada image and resize Android to {size} GiB? All Android user data will be erased."
 
     def script(self):
+        if self.operation == "reinstall":
+            raise Error("Reinstall must not rewrite the GPT")
         table = self.table
         lines = ["label: gpt", f"label-id: {table.disk_id}", "unit: sectors",
                  f"first-lba: {table.first}", f"last-lba: {table.last}",

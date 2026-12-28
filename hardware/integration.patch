@@ -1,0 +1,1303 @@
+diff --git a/build_files/55-generate-initramfs.sh b/build_files/55-generate-initramfs.sh
+index bd1249e..799e4aa 100755
+--- a/build_files/55-generate-initramfs.sh
++++ b/build_files/55-generate-initramfs.sh
+@@ -18,6 +18,9 @@ early_firmware=(
+     /usr/lib/firmware/qcom/sm7750/retroidpocket/duo/gen70e00_zap.mbn
+     /usr/lib/firmware/qcom/sm7750/retroidpocket/duo/adsp.mbn
+     /usr/lib/firmware/qcom/sm7750/retroidpocket/duo/adsp_dtb.mbn
++    /usr/lib/firmware/qcom/sm8650/gen70900_zap.mbn
++    /usr/lib/firmware/qcom/sm8650/adsp.mbn
++    /usr/lib/firmware/qcom/sm8650/adsp_dtb.mbn
+ )
+ 
+ dracut \
+diff --git a/decky/armada-control/main.py b/decky/armada-control/main.py
+index 1110f30..c35d11b 100644
+--- a/decky/armada-control/main.py
++++ b/decky/armada-control/main.py
+@@ -29,7 +29,11 @@ from armada_control.steam import (
+     game_maintenance,
+ )
+ from armada_control.system import (
++    audio_channel_state,
+     bottom_screen_active,
++    display_state,
++    fold_hall_state,
++    gamepad_state,
+     reapply_perf,
+     panel_calibration,
+     panel_rate,
+@@ -37,10 +41,15 @@ from armada_control.system import (
+     save_panel,
+     set_panel,
+     step_panel,
++    small_screen_state,
+     restart_game_mode,
++    set_audio_channel_swap,
+     set_bottom_screen_brightness,
+     set_bottom_screen_enabled,
+     set_companion_locked,
++    set_panel_orientation,
++    set_screen_mode,
++    set_small_screen_enabled,
+     get_sleep_logs_enabled,
+     get_sleep_logs_status,
+     set_mtp_enabled,
+@@ -164,6 +173,33 @@ class Plugin:
+     async def get_bottom_screen_active(self):
+         return await asyncio.to_thread(bottom_screen_active)
+ 
++    async def get_fold_hall(self):
++        return await asyncio.to_thread(fold_hall_state)
++
++    async def get_small_screen_state(self):
++        return await asyncio.to_thread(small_screen_state)
++
++    async def set_small_screen_enabled(self, enabled):
++        return await asyncio.to_thread(set_small_screen_enabled, enabled)
++
++    async def get_gamepad_state(self):
++        return await asyncio.to_thread(gamepad_state)
++
++    async def get_display_state(self):
++        return await asyncio.to_thread(display_state)
++
++    async def set_panel_orientation(self, orientation, target="both"):
++        return await asyncio.to_thread(set_panel_orientation, orientation, target)
++
++    async def set_screen_mode(self, mode):
++        return await asyncio.to_thread(set_screen_mode, mode)
++
++    async def get_audio_channels(self):
++        return await asyncio.to_thread(audio_channel_state)
++
++    async def set_audio_channel_swap(self, swapped):
++        return await asyncio.to_thread(set_audio_channel_swap, swapped)
++
+     async def set_desktop_mode(self, value):
+         return await asyncio.to_thread(set_desktop_mode, value)
+ 
+diff --git a/decky/armada-control/py_modules/armada_control/system.py b/decky/armada-control/py_modules/armada_control/system.py
+index 393b57c..f099b8c 100644
+--- a/decky/armada-control/py_modules/armada_control/system.py
++++ b/decky/armada-control/py_modules/armada_control/system.py
+@@ -210,6 +210,120 @@ def set_bottom_screen_brightness(brightness):
+     return int(call("set_bottom_screen_brightness", brightness=brightness).get("brightness", 0))
+ 
+ 
++def _fold_hall_result(result):
++    raw = result.get("hall_raw")
++    folded = result.get("folded")
++    return {
++        "supported": bool(result.get("supported")),
++        "hall_raw": None if raw is None else int(raw),
++        "folded": None if folded is None else bool(folded),
++    }
++
++
++def fold_hall_state():
++    try:
++        return _fold_hall_result(call("get_fold_hall"))
++    except Exception:
++        return _fold_hall_result({})
++
++
++def _small_screen_result(result):
++    touch = result.get("touch_power_enabled")
++    return {
++        "supported": bool(result.get("supported")),
++        "connector": str(result.get("connector") or ""),
++        "display_enabled": bool(result.get("display_enabled")),
++        "touch_power_enabled": None if touch is None else bool(touch),
++    }
++
++
++def small_screen_state():
++    try:
++        return _small_screen_result(call("get_small_screen_state"))
++    except Exception:
++        return _small_screen_result({})
++
++
++def set_small_screen_enabled(enabled):
++    return _small_screen_result(
++        call("set_small_screen_enabled", enabled=bool(enabled))
++    )
++
++
++def _gamepad_result(result):
++    status = result.get("status")
++    flipped = result.get("flipped")
++    return {
++        "supported": bool(result.get("supported")),
++        "status": None if status is None else int(status),
++        "flipped": None if flipped is None else bool(flipped),
++    }
++
++
++def gamepad_state():
++    try:
++        return _gamepad_result(call("get_gamepad_state"))
++    except Exception:
++        return _gamepad_result({})
++
++
++def _display_result(result):
++    return {
++        "supported": bool(result.get("supported")),
++        "mode": str(result.get("mode") or "single"),
++        "primary_connector": str(result.get("primary_connector") or ""),
++        "secondary_connector": str(result.get("secondary_connector") or ""),
++        "secondary_display_enabled": bool(result.get("secondary_display_enabled")),
++        "fold_hall": _fold_hall_result(result.get("fold_hall") or {}),
++        "gamepad": _gamepad_result(result.get("gamepad") or {}),
++    }
++
++
++def display_state():
++    try:
++        return _display_result(call("get_display_state"))
++    except Exception:
++        return _display_result({})
++
++
++def set_panel_orientation(orientation, target="both"):
++    result = call(
++        "set_panel_orientation", orientation=str(orientation), target=str(target)
++    )
++    return {
++        "orientation": str(result.get("orientation") or orientation),
++        "target": str(result.get("target") or target),
++        "connectors": [str(connector) for connector in result.get("connectors") or []],
++    }
++
++
++def set_screen_mode(mode):
++    return _display_result(call("set_screen_mode", mode=str(mode)))
++
++
++def _audio_channel_result(result):
++    swapped = result.get("swapped")
++    card = result.get("card")
++    return {
++        "supported": bool(result.get("supported")),
++        "swapped": None if swapped is None else bool(swapped),
++        "card": None if card is None else str(card),
++    }
++
++
++def audio_channel_state():
++    try:
++        return _audio_channel_result(call("get_audio_channels"))
++    except Exception:
++        return _audio_channel_result({})
++
++
++def set_audio_channel_swap(swapped):
++    return _audio_channel_result(
++        call("set_audio_channel_swap", swapped=bool(swapped))
++    )
++
++
+ def set_companion_locked(locked):
+     return bool(call("set_companion_locked", locked=bool(locked)).get("locked"))
+ 
+diff --git a/packages/armada-rgb/profiles.json b/packages/armada-rgb/profiles.json
+index f8a71ab..ecec1b5 100644
+--- a/packages/armada-rgb/profiles.json
++++ b/packages/armada-rgb/profiles.json
+@@ -74,6 +74,13 @@
+         "blue": 20
+       }
+     },
++    {
++      "models": ["ONEXSUGAR Sugar 1"],
++      "backend": {
++        "type": "multicolor",
++        "targets": ["sugar1:rgb"]
++      }
++    },
+     {
+       "models": ["MANGMI Air Y Pro"],
+       "backend": {
+diff --git a/packages/armada-rgb/src/runtime.rs b/packages/armada-rgb/src/runtime.rs
+index e7594dc..78d12e8 100644
+--- a/packages/armada-rgb/src/runtime.rs
++++ b/packages/armada-rgb/src/runtime.rs
+@@ -172,6 +172,7 @@ mod tests {
+             "AYN Odin 3",
+             "AYN Odin 3 Portal",
+             "KONKR Pocket FIT Elite",
++            "ONEXSUGAR Sugar 1",
+             "MANGMI Air Y Pro",
+             "MANGMI Pocket Max",
+             "Retroid Pocket 5",
+diff --git a/packages/kernel/PATCHES.md b/packages/kernel/PATCHES.md
+index 13495f2..681e6e5 100644
+--- a/packages/kernel/PATCHES.md
++++ b/packages/kernel/PATCHES.md
+@@ -1505,3 +1505,63 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
+   source: https://github.com/Eterst/armada/blob/4cb4a03b19f630e4f39ca666f153a1d0aeb0760b/packages/kernel/patches/1308-drm-panel-vtdr6130-add-odin2portal.patch
+   upstream: local
+   notes: Removes a redundant comment from the panel descriptor patch.
++
++- `patches/1319-drm-panel-add-onexsugar-sugar1.patch`
++  source: armada
++  upstream: local
++  notes: Adds the ONEXSUGAR Sugar 1 dual MIPI-DSI panel driver (VTDR6110C and CH13721).
++
++- `patches/1320-input-hynitron-cst66xx-support-cst3548-cst3640.patch`
++  source: armada
++  upstream: local
++  notes: Makes the runtime-only CST66xx touchscreen driver multi-instance and adds the CST3548/CST3640 boot handshake.
++
++- `patches/1321-input-add-onexsugar-gamepad-upgrade-and-srbe110301.patch`
++  source: armada
++  upstream: local
++  notes: Adds the Sugar 1 gamepad MCU/Hall driver and the srbe110301 side-button driver.
++
++- `patches/1322-input-aw86927-add-haptic_hv-compatible.patch`
++  source: armada
++  upstream: local
++  notes: Matches the vendor awinic,haptic_hv compatible used by the Sugar 1 AW86927 haptic controller.
++
++- `patches/1323-ASoC-aw88399-add-of-match-and-sound-channel.patch`
++  source: armada
++  upstream: local
++  notes: Adds OF matching for awinic,aw88399 and awinic,aw883xx_smartpa and parses sound-channel before awinic,audio-channel.
++
++- `patches/1324-input-hynitron-cst66xx-add-power-control.patch`
++  source: armada
++  upstream: local
++  notes: Adds a power_enabled sysfs control to CST3640/CST3548 so the Sugar 1 fold monitor can stop the secondary touch controller and release its dedicated vdd rail without affecting the shared 1.8V I/O supply.
++
++- `patches/1325-bluetooth-hci_qca-log-hardware-error.patch`
++  source: armada
++  upstream: local
++  notes: Logs the QCA hardware error code before recovery to preserve the exact controller failure cause in bring-up logs.
++
++- `patches/1326-power-sequencing-pwrseq-qcom-wcn-send-pdc.patch`
++  source: armada
++  upstream: local
++  notes: Sends the WCN7850 DT PDC initialization table through AOSS QMP when the shared WiFi/Bluetooth power sequencer enables the module supplies, matching the stock firmware RF/BB rail setup.
++
++- `patches/1327-drm-panel-onexsugar-sugar1-honour-rotation.patch`
++  source: armada
++  upstream: local
++  notes: Adds the drm_panel get_orientation callback and parses the standard DT rotation property for the Sugar 1 VTDR6110C and CH13721 panels.
++
++- `patches/1328-misc-add-onexsugar-sugar1-fold-hall.patch`
++  source: armada
++  upstream: local
++  notes: Adds the GPIO65 BU52053NVX fold Hall driver exposing hall_raw/folded and change uevents without registering SW_LID.
++
++- `patches/1329-ASoC-sc8280xp-add-onexsugar-sugar1.patch`
++  source: armada
++  upstream: local
++  notes: Adds the onexsugar,sugar1-sndcard compatible, PRIMARY_MI2S_RX channel-map support and the Speaker Channel Swap control used to match speaker channel order to the display orientation.
++
++- `dts/sm8650-onexsugar-sugar1.dts`
++  source: armada
++  upstream: local
++  notes: Sugar 1 ArmadaOS board description with dual DSI panels, WCN7850, PCIe1/ASM3042 gamepad, AW88399 audio, AW86927 haptics, GPIO65 fold Hall and GPIO66 gamepad Hall.
+diff --git a/packages/kernel/config/armada-kernel.config.overrides b/packages/kernel/config/armada-kernel.config.overrides
+index 8686ff6..d126456 100644
+--- a/packages/kernel/config/armada-kernel.config.overrides
++++ b/packages/kernel/config/armada-kernel.config.overrides
+@@ -126,6 +126,7 @@ CONFIG_DRM_PANEL_AYANEO_WT0600_2K=y         # AYN Thor
+ CONFIG_DRM_PANEL_AYANEO_WT0600_1K=y         # AYANEO Pocket S 1K
+ CONFIG_DRM_PANEL_MANGMI_AIR_Y_PRO=y         # MANGMI Air Y Pro
+ CONFIG_DRM_PANEL_AYANEO_AR18=y              # AYANEO Pocket MICRO 2
++CONFIG_DRM_PANEL_ONEXSUGAR_SUGAR1=y         # ONEXSUGAR Sugar 1 (CH13721 + VTDR6110C)
+ 
+ # ============== Input ==============
+ CONFIG_INPUT_JOYSTICK=y
+@@ -134,6 +135,8 @@ CONFIG_JOYSTICK_RSINPUT=m
+ CONFIG_JOYSTICK_MCU=y                     # KONKR Pocket FIT Elite SPI gamepad
+ CONFIG_INPUT_KONKR_SYSBTN=y               # KONKR Pocket FIT Elite system buttons
+ CONFIG_JOYSTICK_MANGMI_POCKET_MAX=m       # MANGMI Pocket Max + Air Y Pro
++CONFIG_INPUT_ONEXSUGAR_GAMEPAD_UPGRADE=y  # ONEXSUGAR Sugar 1 gamepad MCU/hall
++CONFIG_INPUT_SRBE110301=y                 # ONEXSUGAR Sugar 1 side buttons
+ 
+ # ============== Touchscreens ==============
+ CONFIG_TOUCHSCREEN_HIMAX_HX83112B=m
+@@ -156,9 +159,13 @@ CONFIG_LEDS_AW200XX=m                    # MANGMI Pocket Max + Air Y Pro
+ CONFIG_INPUT_AW86927=m
+ CONFIG_INPUT_QCOM_HV_HAPTICS=m              # required by SM8550/SM8750 AYN common DTSI
+ 
++# ============== Sensors / Hall ==============
++CONFIG_ONEXSUGAR_SUGAR1_FOLD_HALL=y       # ONEXSUGAR Sugar 1 GPIO65 fold hall
++
+ # ============== PWM ==============
+ CONFIG_PWM_CLK=y
+ CONFIG_PWM_SN3112=m
++CONFIG_PWM=y                           # ONEXSUGAR Sugar 1 PM8550 LPG fan/RGB
+ 
+ # ============== Panel power + backlight ==============
+ CONFIG_DRM_PANEL_ILITEK_IL97680A=y          # Retroid Pocket Nova
+@@ -185,6 +192,7 @@ CONFIG_HID_SONY=m
+ CONFIG_HID_NINTENDO=m
+ CONFIG_HID_MICROSOFT=y
+ CONFIG_HID_AYANEO=m                       # AYANEO Pocket MICRO 2
++CONFIG_HID_OXP=m                          # OneXPlayer HID controller support
+ CONFIG_JOYSTICK_XPAD=m
+ CONFIG_JOYSTICK_XPAD_FF=y
+ CONFIG_JOYSTICK_XPAD_LEDS=y
+@@ -193,6 +201,8 @@ CONFIG_JOYSTICK_XPAD_LEDS=y
+ CONFIG_SND_SOC_AW88166=m
+ CONFIG_SND_SOC_ES8326=m
+ CONFIG_SND_SOC_AW88261=m               # KONKR Pocket FIT Elite speaker amp
++CONFIG_SND_SOC_AW88395_LIB=m           # ONEXSUGAR Sugar 1 AW88399 SmartPA
++CONFIG_SND_SOC_AW88399=m               # ONEXSUGAR Sugar 1 AW88399 SmartPA
+ # absent snd-seq spams udev at boot — Fedora's snd-pcm modprobe rule pulls it in
+ CONFIG_SND_SEQUENCER=m
+ 
+diff --git a/packages/kernel/patches/series b/packages/kernel/patches/series
+index dddbeee..17c1bcf 100644
+--- a/packages/kernel/patches/series
++++ b/packages/kernel/patches/series
+@@ -407,6 +407,17 @@ v2_20260420_neil_armstrong_arm64_qcom_sm8650_misc_enhancements.patch
+ 1316-input-himax-support-vdd-and-label.patch
+ 1317-input-rsinput-add-digital-triggers.patch
+ 1318-input-aw86927-support-the-aw8692x-family-and-vendor-waveform-libraries.patch
++1319-drm-panel-add-onexsugar-sugar1.patch
++1320-input-hynitron-cst66xx-support-cst3548-cst3640.patch
++1321-input-add-onexsugar-gamepad-upgrade-and-srbe110301.patch
++1322-input-aw86927-add-haptic_hv-compatible.patch
++1323-ASoC-aw88399-add-of-match-and-sound-channel.patch
++1324-input-hynitron-cst66xx-add-power-control.patch
++1325-bluetooth-hci_qca-log-hardware-error.patch
++1326-power-sequencing-pwrseq-qcom-wcn-send-pdc.patch
++1327-drm-panel-onexsugar-sugar1-honour-rotation.patch
++1328-misc-add-onexsugar-sugar1-fold-hall.patch
++1329-ASoC-sc8280xp-add-onexsugar-sugar1.patch
+ 
+ # ============== Build host tools ==============
+ 0000-tools-linux-types.h-Add-128-bit-integer-types-for-arm64-UAPI-structures.patch
+diff --git a/system_files/usr/lib/armada/supported-dtbs b/system_files/usr/lib/armada/supported-dtbs
+index 298b659..f8bdf94 100644
+--- a/system_files/usr/lib/armada/supported-dtbs
++++ b/system_files/usr/lib/armada/supported-dtbs
+@@ -29,3 +29,4 @@ qcs8550-ayaneo-pocketds
+ qcs8550-ayaneo-pocketevo
+ qcs8550-ayaneo-pockets1k
+ qcs8550-ayaneo-pockets2k
++sm8650-onexsugar-sugar1
+diff --git a/system_files/usr/libexec/armada/armada-control b/system_files/usr/libexec/armada/armada-control
+index 75cfc96..514c0f0 100755
+--- a/system_files/usr/libexec/armada/armada-control
++++ b/system_files/usr/libexec/armada/armada-control
+@@ -51,6 +51,23 @@ BOTTOM_SCREEN_BRIGHTNESS_PATH = Path("/etc/armada/bottom-screen-brightness")
+ BOTTOM_SCREEN_BRIGHTNESS_RESTORE_INTERVAL = 2
+ BACKLIGHT_ROOT = Path("/sys/class/backlight")
+ DRM_ROOT = Path("/sys/class/drm")
++FOLD_HALL_DIR = Path("/sys/devices/platform/sugar1_fold_hall")
++GAMEPAD_UPGRADE_DIRS = (
++    Path("/sys/bus/platform/devices/gamepad_upgrade"),
++    Path("/sys/devices/platform/gamepad_upgrade"),
++    Path("/sys/devices/platform/soc/soc:gamepad_upgrade"),
++)
++I2C_DEVICES_ROOT = Path("/sys/bus/i2c/devices")
++KSCREEN_DOCTOR = "/usr/bin/kscreen-doctor"
++KSCREENCTL = "/usr/bin/kscreenctl"
++SETUP_DUAL_SCREEN = "/usr/libexec/armada/setup-dual-screen"
++DISPLAY_MODE_PATH = Path("/etc/armada/display-mode")
++DISPLAY_MODES = {"single", "dual"}
++PANEL_ORIENTATIONS = {"normal", "left", "right", "inverted"}
++ALSA_CARDS_PATH = Path("/proc/asound/cards")
++AMIXER = "/usr/bin/amixer"
++AUDIO_CHANNEL_SWAP_CONTROL = "Speaker Channel Swap"
++AUDIO_CHANNEL_SWAP_PATH = Path("/etc/armada/audio-channel-swap")
+ DEVICE_ENV = os.environ.get("ARMADA_DEVICE_ENV", "/usr/libexec/armada/device-env")
+ CONFIG_PATHS = {
+     "power": Path("/etc/armada/power-profiles.conf"),
+@@ -294,6 +311,10 @@ def bottom_screen_brightness(env=None):
+ def bottom_screen_active(env=None):
+     env = device_env() if env is None else env
+     connector = env.get("ARMADA_SECONDARY_CONNECTOR", "")
++    return drm_output_enabled(connector)
++
++
++def drm_output_enabled(connector):
+     if not connector or any(char in connector for char in "/.*?[]"):
+         return False
+     for path in DRM_ROOT.glob(f"card[0-9]*-{connector}"):
+@@ -305,6 +326,255 @@ def bottom_screen_active(env=None):
+     return False
+ 
+ 
++def drm_output_present(connector):
++    if not connector or any(char in connector for char in "/.*?[]"):
++        return False
++    return any(DRM_ROOT.glob(f"card[0-9]*-{connector}"))
++
++
++def fold_hall_state():
++    folded_path = FOLD_HALL_DIR / "folded"
++    raw_path = FOLD_HALL_DIR / "hall_raw"
++    if not folded_path.is_file():
++        return {"supported": False, "hall_raw": None, "folded": None}
++    try:
++        folded = int(folded_path.read_text().strip())
++        hall_raw = int(raw_path.read_text().strip()) if raw_path.is_file() else None
++    except (OSError, ValueError) as error:
++        raise RuntimeError("could not read fold Hall sensor") from error
++    return {
++        "supported": True,
++        "hall_raw": hall_raw,
++        "folded": bool(folded),
++    }
++
++
++def gamepad_upgrade_dir():
++    for path in GAMEPAD_UPGRADE_DIRS:
++        if (path / "gamepad_status").is_file():
++            return path
++    for base in (Path("/sys/devices/platform"), Path("/sys/devices/platform/soc")):
++        for path in sorted(base.glob("*gamepad*upgrade*")):
++            if (path / "gamepad_status").is_file():
++                return path
++    return None
++
++
++def gamepad_state():
++    directory = gamepad_upgrade_dir()
++    if directory is None:
++        return {"supported": False, "status": None, "flipped": None}
++    try:
++        status = int((directory / "gamepad_status").read_text().strip())
++    except (OSError, ValueError) as error:
++        raise RuntimeError("could not read gamepad Hall sensor") from error
++    return {
++        "supported": True,
++        "status": status,
++        "flipped": bool(status),
++    }
++
++
++def small_touch_power_path():
++    fallback = None
++    for client in sorted(I2C_DEVICES_ROOT.glob("*-001a")):
++        power = client / "power_enabled"
++        if not power.is_file():
++            continue
++        compatible = client / "of_node" / "compatible"
++        try:
++            if compatible.is_file() and "hyn,3640" in compatible.read_text(errors="ignore"):
++                return power
++        except OSError:
++            pass
++        fallback = fallback or power
++    return fallback
++
++
++def small_touch_power_enabled():
++    path = small_touch_power_path()
++    if path is None:
++        return None
++    try:
++        return int(path.read_text().strip()) == 1
++    except (OSError, ValueError):
++        return None
++
++
++def set_small_touch_power(enabled):
++    path = small_touch_power_path()
++    if path is None:
++        return False
++    try:
++        value = "1" if enabled else "0"
++        if path.read_text().strip() != value:
++            path.write_text(f"{value}\n")
++    except OSError as error:
++        raise RuntimeError("could not update small-screen touch power") from error
++    return True
++
++
++def small_screen_state():
++    env = device_env()
++    connector = env.get("ARMADA_SECONDARY_CONNECTOR", "")
++    touch_enabled = small_touch_power_enabled()
++    return {
++        "supported": bool(connector)
++        and (touch_enabled is not None or drm_output_present(connector)),
++        "connector": connector,
++        "display_enabled": drm_output_enabled(connector),
++        "touch_power_enabled": touch_enabled,
++    }
++
++
++def set_small_screen_display(connector, enabled):
++    action = "enable" if enabled else "disable"
++    result = subprocess.run(
++        session_user_command(KSCREEN_DOCTOR, f"output.{connector}.{action}"),
++        check=False,
++        stdout=subprocess.DEVNULL,
++        stderr=subprocess.DEVNULL,
++        timeout=10,
++    )
++    if result.returncode == 0:
++        return True
++    try:
++        fallback = subprocess.run(
++            session_user_command(KSCREENCTL, connector, "set-enabled", "on" if enabled else "off"),
++            check=False,
++            stdout=subprocess.DEVNULL,
++            stderr=subprocess.DEVNULL,
++            timeout=10,
++        )
++        return fallback.returncode == 0
++    except OSError:
++        return False
++
++
++def display_connectors(target="both", env=None):
++    if target not in {"primary", "secondary", "both"}:
++        raise ValueError("invalid display target")
++    env = device_env() if env is None else env
++    primary = env.get("ARMADA_PRIMARY_CONNECTOR", "")
++    secondary = env.get("ARMADA_SECONDARY_CONNECTOR", "")
++    if target == "primary":
++        return [primary] if primary else []
++    if target == "secondary":
++        return [secondary] if secondary else []
++    return [connector for connector in (primary, secondary) if connector]
++
++
++def set_screen_orientations(connectors, orientation):
++    if orientation not in PANEL_ORIENTATIONS:
++        raise ValueError("invalid panel orientation")
++    targets = [
++        f"output.{connector}.rotation.{orientation}"
++        for connector in connectors
++    ]
++    if not targets:
++        return False
++    result = subprocess.run(
++        session_user_command(KSCREEN_DOCTOR, *targets),
++        check=False,
++        stdout=subprocess.DEVNULL,
++        stderr=subprocess.DEVNULL,
++        timeout=10,
++    )
++    return result.returncode == 0
++
++
++def setup_dual_screen():
++    result = subprocess.run(
++        session_user_command(SETUP_DUAL_SCREEN),
++        check=False,
++        stdout=subprocess.DEVNULL,
++        stderr=subprocess.DEVNULL,
++        timeout=20,
++    )
++    return result.returncode == 0
++
++
++def saved_display_mode():
++    try:
++        mode = DISPLAY_MODE_PATH.read_text().strip()
++    except OSError:
++        return None
++    return mode if mode in DISPLAY_MODES else None
++
++
++def display_state():
++    env = device_env()
++    primary = env.get("ARMADA_PRIMARY_CONNECTOR", "")
++    secondary = env.get("ARMADA_SECONDARY_CONNECTOR", "")
++    secondary_enabled = drm_output_enabled(secondary)
++    mode = saved_display_mode() or ("dual" if secondary_enabled else "single")
++    return {
++        "supported": bool(primary and secondary),
++        "mode": mode,
++        "primary_connector": primary,
++        "secondary_connector": secondary,
++        "secondary_display_enabled": secondary_enabled,
++        "fold_hall": fold_hall_state(),
++        "gamepad": gamepad_state(),
++    }
++
++
++def sugar1_alsa_card():
++    try:
++        cards = ALSA_CARDS_PATH.read_text(encoding="utf-8", errors="replace")
++    except OSError:
++        return None
++    for line in cards.splitlines():
++        lowered = line.lower()
++        if "sugar1" not in lowered and "onexsugar sugar 1" not in lowered:
++            continue
++        match = re.search(r"\[\s*([^\]]+)\s*\]", line)
++        if match:
++            return match.group(1).strip()
++    return None
++
++
++def read_audio_channel_swap(card):
++    result = subprocess.run(
++        [AMIXER, "-c", card, "cget", f"name={AUDIO_CHANNEL_SWAP_CONTROL}"],
++        check=False,
++        capture_output=True,
++        text=True,
++        timeout=5,
++    )
++    if result.returncode != 0:
++        return None
++    match = re.search(r"values=(on|off|1|0)\b", result.stdout, re.IGNORECASE)
++    if not match:
++        return None
++    return match.group(1).lower() in {"on", "1"}
++
++
++def apply_audio_channel_swap(card, swapped):
++    result = subprocess.run(
++        [
++            AMIXER, "-c", card, "cset",
++            f"name={AUDIO_CHANNEL_SWAP_CONTROL}",
++            "on" if swapped else "off",
++        ],
++        check=False,
++        capture_output=True,
++        text=True,
++        timeout=5,
++    )
++    return result.returncode == 0
++
++
++def audio_channel_state():
++    card = sugar1_alsa_card()
++    if not card:
++        return {"supported": False, "swapped": None, "card": None}
++    swapped = read_audio_channel_swap(card)
++    if swapped is None:
++        return {"supported": False, "swapped": None, "card": card}
++    return {"supported": True, "swapped": swapped, "card": card}
++
++
+ def saved_bottom_screen_brightness():
+     try:
+         brightness = int(BOTTOM_SCREEN_BRIGHTNESS_PATH.read_text().strip())
+@@ -641,6 +911,103 @@ def action_set_bottom_screen_enabled(request):
+     return {"enabled": bottom_screen_enabled()}
+ 
+ 
++def action_get_fold_hall(request):
++    return fold_hall_state()
++
++
++def action_get_small_screen_state(request):
++    return small_screen_state()
++
++
++def action_set_small_screen_enabled(request):
++    enabled = request.get("enabled")
++    if not isinstance(enabled, bool):
++        raise ValueError("invalid small-screen enabled state")
++
++    state = small_screen_state()
++    if not state["supported"]:
++        raise RuntimeError("small screen is not supported on this device")
++
++    connector = state["connector"]
++    if drm_output_present(connector):
++        if not set_small_screen_display(connector, enabled):
++            raise RuntimeError("could not update small-screen display")
++
++    set_small_touch_power(enabled)
++    return small_screen_state()
++
++
++def action_get_gamepad_state(request):
++    return gamepad_state()
++
++
++def action_get_display_state(request):
++    return display_state()
++
++
++def action_set_panel_orientation(request):
++    orientation = request.get("orientation")
++    target = request.get("target", "both")
++    if orientation not in PANEL_ORIENTATIONS:
++        raise ValueError("invalid panel orientation")
++    connectors = display_connectors(target=target)
++    if not connectors:
++        raise RuntimeError("panel orientation is not supported on this device")
++    if not set_screen_orientations(connectors, orientation):
++        raise RuntimeError("could not rotate display")
++    return {
++        "orientation": orientation,
++        "target": target,
++        "connectors": connectors,
++    }
++
++
++def action_set_screen_mode(request):
++    mode = request.get("mode")
++    if mode not in DISPLAY_MODES:
++        raise ValueError("invalid display mode")
++    env = device_env()
++    primary = env.get("ARMADA_PRIMARY_CONNECTOR", "")
++    secondary = env.get("ARMADA_SECONDARY_CONNECTOR", "")
++    if not primary or not secondary or not drm_output_present(secondary):
++        raise RuntimeError("dual-screen layout is not supported on this device")
++
++    if mode == "single":
++        if not set_screen_orientations([primary], "left"):
++            raise RuntimeError("could not rotate primary display")
++        if not set_small_screen_display(secondary, False):
++            raise RuntimeError("could not disable small-screen display")
++        set_small_touch_power(False)
++    else:
++        if not set_small_screen_display(secondary, True):
++            raise RuntimeError("could not enable small-screen display")
++        set_small_touch_power(True)
++        if not set_screen_orientations([primary, secondary], "right"):
++            raise RuntimeError("could not rotate dual displays")
++        if not setup_dual_screen():
++            raise RuntimeError("could not apply dual-screen layout")
++
++    atomic_write(DISPLAY_MODE_PATH, f"{mode}\n")
++    return display_state()
++
++
++def action_get_audio_channels(request):
++    return audio_channel_state()
++
++
++def action_set_audio_channel_swap(request):
++    swapped = request.get("swapped")
++    if not isinstance(swapped, bool):
++        raise ValueError("invalid audio channel swap state")
++    card = sugar1_alsa_card()
++    if not card or read_audio_channel_swap(card) is None:
++        raise RuntimeError("audio channel swap is not supported on this device")
++    if not apply_audio_channel_swap(card, swapped):
++        raise RuntimeError("could not update audio channel swap")
++    atomic_write(AUDIO_CHANNEL_SWAP_PATH, f"{int(swapped)}\n")
++    return audio_channel_state()
++
++
+ def action_set_companion_locked(request):
+     locked = request.get("locked")
+     if not isinstance(locked, bool):
+@@ -1031,6 +1398,11 @@ ACTIONS = {
+     "get_device_env": action_get_device_env,
+     "get_bottom_screen_enabled": action_get_bottom_screen_enabled,
+     "get_bottom_screen_brightness": action_get_bottom_screen_brightness,
++    "get_fold_hall": action_get_fold_hall,
++    "get_small_screen_state": action_get_small_screen_state,
++    "get_gamepad_state": action_get_gamepad_state,
++    "get_display_state": action_get_display_state,
++    "get_audio_channels": action_get_audio_channels,
+     "get_abl_version": action_get_abl_version,
+     "get_rgb": action_get_rgb,
+     "set_rgb": action_set_rgb,
+@@ -1041,6 +1413,10 @@ ACTIONS = {
+     "set_mtp_enabled": action_set_mtp_enabled,
+     "set_bottom_screen_enabled": action_set_bottom_screen_enabled,
+     "set_bottom_screen_brightness": action_set_bottom_screen_brightness,
++    "set_small_screen_enabled": action_set_small_screen_enabled,
++    "set_panel_orientation": action_set_panel_orientation,
++    "set_screen_mode": action_set_screen_mode,
++    "set_audio_channel_swap": action_set_audio_channel_swap,
+     "set_companion_locked": action_set_companion_locked,
+     "get_desktop_mode": action_get_desktop_mode,
+     "set_desktop_mode": action_set_desktop_mode,
+diff --git a/system_files/usr/libexec/armada/device-env b/system_files/usr/libexec/armada/device-env
+index 8aacb7d..c3e7460 100755
+--- a/system_files/usr/libexec/armada/device-env
++++ b/system_files/usr/libexec/armada/device-env
+@@ -41,6 +41,7 @@ case "$model" in
+     "Retroid Pocket Nova") profile=retroid-pocket-nova ;;
+     "Retroid Pocket Duo") profile=retroid-pocket-duo ;;
+     "Retroid Pocket Duo Lite Plus") profile=retroid-pocket-duo-lite-plus ;;
++    "ONEXSUGAR Sugar 1") profile=onexsugar-sugar1 ;;
+     *) profile= ;;
+ esac
+ 
+diff --git a/tests/armada-control-settings-test.sh b/tests/armada-control-settings-test.sh
+index fdbd8e7..c36408a 100755
+--- a/tests/armada-control-settings-test.sh
++++ b/tests/armada-control-settings-test.sh
+@@ -7,6 +7,7 @@ WORK="$(mktemp -d)"
+ trap 'rm -rf "$WORK"' EXIT
+ 
+ python3 - "$ROOT" "$WORK" <<'PYEOF'
++import ast
+ import importlib.machinery
+ import importlib.util
+ import pathlib
+@@ -109,6 +110,7 @@ assert (secondary_backlight / "brightness").read_text() == "102\n"
+ assert control.BOTTOM_SCREEN_BRIGHTNESS_PATH.read_text() == "40\n"
+ 
+ # Driver and session changes can reset the backlight; the saved preference wins.
++control.is_gamescope_running = lambda: True
+ (secondary_backlight / "brightness").write_text("255\n")
+ control.restore_bottom_screen_brightness()
+ assert (secondary_backlight / "brightness").read_text() == "102\n"
+@@ -152,15 +154,319 @@ except RuntimeError:
+ else:
+     raise AssertionError("unsupported bottom-screen brightness was changed")
+ 
++# Fold Hall and small-screen control interface.
++fold_dir = work / "sugar1_fold_hall"
++fold_dir.mkdir()
++(fold_dir / "hall_raw").write_text("0\n")
++(fold_dir / "folded").write_text("0\n")
++control.FOLD_HALL_DIR = fold_dir
++control.device_env = lambda: {"ARMADA_SECONDARY_CONNECTOR": "DSI-1"}
++assert control.action_get_fold_hall({}) == {
++    "supported": True,
++    "hall_raw": 0,
++    "folded": False,
++}
++(fold_dir / "folded").write_text("1\n")
++assert control.action_get_fold_hall({})["folded"] is True
++control.FOLD_HALL_DIR = work / "missing-fold-hall"
++assert control.action_get_fold_hall({}) == {
++    "supported": False,
++    "hall_raw": None,
++    "folded": None,
++}
++
++i2c_root = work / "i2c"
++small_touch = i2c_root / "4-001a"
++(small_touch / "of_node").mkdir(parents=True)
++(small_touch / "of_node" / "compatible").write_text("hyn,3640")
++(small_touch / "power_enabled").write_text("1\n")
++control.I2C_DEVICES_ROOT = i2c_root
++(secondary_connector / "enabled").write_text("enabled\n")
++assert control.action_get_small_screen_state({}) == {
++    "supported": True,
++    "connector": "DSI-1",
++    "display_enabled": True,
++    "touch_power_enabled": True,
++}
++
++kscreen_commands = []
++real_subprocess_run = control.subprocess.run
++
++
++class RunResult:
++    def __init__(self, returncode=0, stdout=""):
++        self.returncode = returncode
++        self.stdout = stdout
++
++
++audio_swapped = False
++setup_dual_calls = 0
++
++
++def fake_run(command, **kwargs):
++    global audio_swapped, setup_dual_calls
++    kscreen_commands.append(command)
++    if command[0] == control.AMIXER:
++        if "cget" in command:
++            return RunResult(stdout=f"  : values={'on' if audio_swapped else 'off'}\n")
++        if "cset" in command:
++            audio_swapped = command[-1] in {"on", "1"}
++            return RunResult()
++        return RunResult(returncode=1)
++    for argument in command:
++        if argument == "output.DSI-1.disable":
++            (secondary_connector / "enabled").write_text("disabled\n")
++        elif argument == "output.DSI-1.enable":
++            (secondary_connector / "enabled").write_text("enabled\n")
++    if command[-1] == control.SETUP_DUAL_SCREEN:
++        setup_dual_calls += 1
++    return RunResult()
++
++
++control.session_user_command = lambda *command: list(command)
++control.subprocess.run = fake_run
++assert control.action_set_small_screen_enabled({"enabled": False}) == {
++    "supported": True,
++    "connector": "DSI-1",
++    "display_enabled": False,
++    "touch_power_enabled": False,
++}
++assert kscreen_commands[-1][-2:] == [control.KSCREEN_DOCTOR, "output.DSI-1.disable"]
++assert (small_touch / "power_enabled").read_text() == "0\n"
++assert control.action_set_small_screen_enabled({"enabled": True}) == {
++    "supported": True,
++    "connector": "DSI-1",
++    "display_enabled": True,
++    "touch_power_enabled": True,
++}
++assert kscreen_commands[-1][-2:] == [control.KSCREEN_DOCTOR, "output.DSI-1.enable"]
++assert (small_touch / "power_enabled").read_text() == "1\n"
++
++for invalid in (None, 1, "yes"):
++    try:
++        control.action_set_small_screen_enabled({"enabled": invalid})
++    except ValueError:
++        pass
++    else:
++        raise AssertionError("invalid small-screen state was accepted")
++
++control.device_env = lambda: {}
++try:
++    control.action_set_small_screen_enabled({"enabled": False})
++except RuntimeError:
++    pass
++else:
++    raise AssertionError("unsupported small screen was changed")
++
++# Small touchscreen power_enabled matching must prefer the CST3640 I2C client.
++other_touch = i2c_root / "0-001a"
++other_touch.mkdir(parents=True)
++(other_touch / "power_enabled").write_text("1\n")
++assert control.small_touch_power_path() == small_touch / "power_enabled"
++
++# Gamepad Hall status and display layout/orientation interface.
++gamepad_dir = work / "gamepad_upgrade"
++gamepad_dir.mkdir()
++(gamepad_dir / "gamepad_status").write_text("0\n")
++control.GAMEPAD_UPGRADE_DIRS = (gamepad_dir,)
++assert control.action_get_gamepad_state({}) == {
++    "supported": True,
++    "status": 0,
++    "flipped": False,
++}
++(gamepad_dir / "gamepad_status").write_text("1\n")
++assert control.action_get_gamepad_state({}) == {
++    "supported": True,
++    "status": 1,
++    "flipped": True,
++}
++control.GAMEPAD_UPGRADE_DIRS = (work / "missing-gamepad",)
++assert control.action_get_gamepad_state({}) == {
++    "supported": False,
++    "status": None,
++    "flipped": None,
++}
++
++control.DISPLAY_MODE_PATH = work / "display-mode"
++control.FOLD_HALL_DIR = fold_dir
++(fold_dir / "folded").write_text("0\n")
++control.device_env = lambda: {
++    "ARMADA_PRIMARY_CONNECTOR": "DSI-2",
++    "ARMADA_SECONDARY_CONNECTOR": "DSI-1",
++    "ARMADA_SECONDARY_TOUCHSCREEN": "Hynitron CST3640 Touchscreen",
++}
++control.subprocess.run = fake_run
++assert control.action_get_display_state({}) == {
++    "supported": True,
++    "mode": "dual",
++    "primary_connector": "DSI-2",
++    "secondary_connector": "DSI-1",
++    "secondary_display_enabled": True,
++    "fold_hall": {"supported": True, "hall_raw": 0, "folded": False},
++    "gamepad": {"supported": False, "status": None, "flipped": None},
++}
++
++assert control.action_set_panel_orientation({
++    "orientation": "left",
++    "target": "primary",
++}) == {
++    "orientation": "left",
++    "target": "primary",
++    "connectors": ["DSI-2"],
++}
++assert any("output.DSI-2.rotation.left" in command for command in kscreen_commands)
++
++for invalid in ("", "clockwise", None):
++    try:
++        control.action_set_panel_orientation({"orientation": invalid})
++    except ValueError:
++        pass
++    else:
++        raise AssertionError("invalid panel orientation was accepted")
++try:
++    control.action_set_panel_orientation({"orientation": "left", "target": "all"})
++except ValueError:
++    pass
++else:
++    raise AssertionError("invalid panel target was accepted")
++
++single_state = control.action_set_screen_mode({"mode": "single"})
++assert single_state["mode"] == "single"
++assert single_state["secondary_display_enabled"] is False
++assert control.DISPLAY_MODE_PATH.read_text() == "single\n"
++assert any("output.DSI-2.rotation.left" in command for command in kscreen_commands)
++
++dual_state = control.action_set_screen_mode({"mode": "dual"})
++assert dual_state["mode"] == "dual"
++assert dual_state["secondary_display_enabled"] is True
++assert control.DISPLAY_MODE_PATH.read_text() == "dual\n"
++assert setup_dual_calls == 1
++assert any(
++    "output.DSI-2.rotation.right" in command and "output.DSI-1.rotation.right" in command
++    for command in kscreen_commands
++)
++
++for invalid in ("mirror", None, True):
++    try:
++        control.action_set_screen_mode({"mode": invalid})
++    except ValueError:
++        pass
++    else:
++        raise AssertionError("invalid display mode was accepted")
++
++control.device_env = lambda: {"ARMADA_PRIMARY_CONNECTOR": "DSI-2"}
++try:
++    control.action_set_screen_mode({"mode": "dual"})
++except RuntimeError:
++    pass
++else:
++    raise AssertionError("dual-screen mode was enabled without a small screen")
++
++# Speaker channel swap is backed by the Sugar 1 ASoC mixer control.
++control.ALSA_CARDS_PATH = work / "asound-cards"
++control.ALSA_CARDS_PATH.write_text(
++    " 0 [sugar1         ]: sugar1 - ONEXSUGAR Sugar 1\n"
++    "                      ONEXSUGAR Sugar 1\n"
++)
++control.AUDIO_CHANNEL_SWAP_PATH = work / "audio-channel-swap"
++assert control.action_get_audio_channels({}) == {
++    "supported": True,
++    "swapped": False,
++    "card": "sugar1",
++}
++assert control.action_set_audio_channel_swap({"swapped": True}) == {
++    "supported": True,
++    "swapped": True,
++    "card": "sugar1",
++}
++assert control.AUDIO_CHANNEL_SWAP_PATH.read_text() == "1\n"
++assert control.action_set_audio_channel_swap({"swapped": False})["swapped"] is False
++assert control.AUDIO_CHANNEL_SWAP_PATH.read_text() == "0\n"
++
++for invalid in (None, 1, "yes"):
++    try:
++        control.action_set_audio_channel_swap({"swapped": invalid})
++    except ValueError:
++        pass
++    else:
++        raise AssertionError("invalid channel swap state was accepted")
++
++control.ALSA_CARDS_PATH.unlink()
++assert control.action_get_audio_channels({}) == {
++    "supported": False,
++    "swapped": None,
++    "card": None,
++}
++try:
++    control.action_set_audio_channel_swap({"swapped": True})
++except RuntimeError:
++    pass
++else:
++    raise AssertionError("audio channel swap was enabled without a Sugar 1 card")
++control.subprocess.run = real_subprocess_run
++
+ plugin_lib = root / "decky/armada-control/py_modules"
+ sys.path.insert(0, str(plugin_lib))
+ from armada_control import system as plugin_system
+ 
++plugin_calls = []
++
++
++def fake_display_state(mode):
++    return {
++        "supported": True,
++        "mode": mode,
++        "primary_connector": "DSI-2",
++        "secondary_connector": "DSI-1",
++        "secondary_display_enabled": mode == "dual",
++        "fold_hall": {"supported": True, "hall_raw": 1, "folded": True},
++        "gamepad": {"supported": True, "status": 1, "flipped": True},
++    }
++
++
+ def fake_plugin_call(action, **payload):
++    plugin_calls.append((action, payload))
+     if action == "get_bottom_screen_brightness":
+         return {"supported": True, "brightness": 50, "active": True}
+     if action == "set_bottom_screen_brightness":
+         return {"brightness": int(payload["brightness"])}
++    if action == "get_fold_hall":
++        return {"supported": True, "hall_raw": 1, "folded": True}
++    if action == "get_small_screen_state":
++        return {
++            "supported": True,
++            "connector": "DSI-1",
++            "display_enabled": True,
++            "touch_power_enabled": True,
++        }
++    if action == "set_small_screen_enabled":
++        enabled = bool(payload["enabled"])
++        return {
++            "supported": True,
++            "connector": "DSI-1",
++            "display_enabled": enabled,
++            "touch_power_enabled": enabled,
++        }
++    if action == "get_gamepad_state":
++        return {"supported": True, "status": 1, "flipped": True}
++    if action == "get_display_state":
++        return fake_display_state("dual")
++    if action == "set_panel_orientation":
++        return {
++            "orientation": payload["orientation"],
++            "target": payload["target"],
++            "connectors": ["DSI-2", "DSI-1"],
++        }
++    if action == "set_screen_mode":
++        return fake_display_state(payload["mode"])
++    if action == "get_audio_channels":
++        return {"supported": True, "swapped": False, "card": "sugar1"}
++    if action == "set_audio_channel_swap":
++        return {
++            "supported": True,
++            "swapped": bool(payload["swapped"]),
++            "card": "sugar1",
++        }
+     return {"enabled": action == "get_bottom_screen_enabled" or bool(payload.get("enabled"))}
+ 
+ 
+@@ -170,6 +476,120 @@ assert plugin_system.set_bottom_screen_enabled(True)
+ assert plugin_system.bottom_screen_brightness() == 50
+ assert plugin_system.bottom_screen_active()
+ assert plugin_system.set_bottom_screen_brightness(40) == 40
++assert plugin_system.fold_hall_state() == {
++    "supported": True,
++    "hall_raw": 1,
++    "folded": True,
++}
++assert plugin_system.small_screen_state() == {
++    "supported": True,
++    "connector": "DSI-1",
++    "display_enabled": True,
++    "touch_power_enabled": True,
++}
++assert plugin_system.set_small_screen_enabled(False) == {
++    "supported": True,
++    "connector": "DSI-1",
++    "display_enabled": False,
++    "touch_power_enabled": False,
++}
++assert ("set_small_screen_enabled", {"enabled": False}) in plugin_calls
++assert plugin_system.gamepad_state() == {
++    "supported": True,
++    "status": 1,
++    "flipped": True,
++}
++expected_display = {
++    "supported": True,
++    "mode": "dual",
++    "primary_connector": "DSI-2",
++    "secondary_connector": "DSI-1",
++    "secondary_display_enabled": True,
++    "fold_hall": {"supported": True, "hall_raw": 1, "folded": True},
++    "gamepad": {"supported": True, "status": 1, "flipped": True},
++}
++assert plugin_system.display_state() == expected_display
++assert plugin_system.set_panel_orientation("left", "primary") == {
++    "orientation": "left",
++    "target": "primary",
++    "connectors": ["DSI-2", "DSI-1"],
++}
++assert ("set_panel_orientation", {"orientation": "left", "target": "primary"}) in plugin_calls
++single_display = fake_display_state("single")
++assert plugin_system.set_screen_mode("single") == single_display
++assert ("set_screen_mode", {"mode": "single"}) in plugin_calls
++assert plugin_system.audio_channel_state() == {
++    "supported": True,
++    "swapped": False,
++    "card": "sugar1",
++}
++assert plugin_system.set_audio_channel_swap(True) == {
++    "supported": True,
++    "swapped": True,
++    "card": "sugar1",
++}
++assert ("set_audio_channel_swap", {"swapped": True}) in plugin_calls
++
++
++def failing_plugin_call(action, **payload):
++    raise RuntimeError("control socket unavailable")
++
++
++plugin_system.call = failing_plugin_call
++assert plugin_system.fold_hall_state() == {
++    "supported": False,
++    "hall_raw": None,
++    "folded": None,
++}
++assert plugin_system.small_screen_state() == {
++    "supported": False,
++    "connector": "",
++    "display_enabled": False,
++    "touch_power_enabled": None,
++}
++assert plugin_system.gamepad_state() == {
++    "supported": False,
++    "status": None,
++    "flipped": None,
++}
++assert plugin_system.display_state() == {
++    "supported": False,
++    "mode": "single",
++    "primary_connector": "",
++    "secondary_connector": "",
++    "secondary_display_enabled": False,
++    "fold_hall": {"supported": False, "hall_raw": None, "folded": None},
++    "gamepad": {"supported": False, "status": None, "flipped": None},
++}
++assert plugin_system.audio_channel_state() == {
++    "supported": False,
++    "swapped": None,
++    "card": None,
++}
++plugin_system.call = fake_plugin_call
++
++main_tree = ast.parse((root / "decky/armada-control/main.py").read_text())
++plugin_class = next(
++    node
++    for node in main_tree.body
++    if isinstance(node, ast.ClassDef) and node.name == "Plugin"
++)
++plugin_methods = {
++    node.name
++    for node in plugin_class.body
++    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
++}
++assert {
++    "get_fold_hall",
++    "get_small_screen_state",
++    "set_small_screen_enabled",
++    "get_gamepad_state",
++    "get_display_state",
++    "set_panel_orientation",
++    "set_screen_mode",
++    "get_audio_channels",
++    "set_audio_channel_swap",
++} <= plugin_methods
+ 
+ plugin_system.MEM_SLEEP_PATH = control.MEM_SLEEP_PATH
+ assert plugin_system.sleep_modes() == [
+@@ -234,6 +654,21 @@ env ARMADA_DEVICE_DIR="$ROOT/system_files/usr/lib/armada/devices" \
+     ARMADA_MEM_SLEEP_PATH="$WORK/mem_sleep" \
+     "$ROOT/system_files/usr/libexec/armada/device-env" |
+     grep -Fx 'ARMADA_SECONDARY_BACKLIGHT=sy7758-backlight' >/dev/null
++env ARMADA_DEVICE_DIR="$ROOT/system_files/usr/lib/armada/devices" \
++    ARMADA_MODEL="ONEXSUGAR Sugar 1" ARMADA_SLEEP_CONFIG="$WORK/sleep.conf" \
++    ARMADA_MEM_SLEEP_PATH="$WORK/mem_sleep" \
++    "$ROOT/system_files/usr/libexec/armada/device-env" |
++    grep -Fx 'ARMADA_DEVICE_ID=onexsugar-sugar1' >/dev/null
++env ARMADA_DEVICE_DIR="$ROOT/system_files/usr/lib/armada/devices" \
++    ARMADA_MODEL="ONEXSUGAR Sugar 1" ARMADA_SLEEP_CONFIG="$WORK/sleep.conf" \
++    ARMADA_MEM_SLEEP_PATH="$WORK/mem_sleep" \
++    "$ROOT/system_files/usr/libexec/armada/device-env" |
++    grep -Fx 'ARMADA_PRIMARY_CONNECTOR=DSI-2' >/dev/null
++env ARMADA_DEVICE_DIR="$ROOT/system_files/usr/lib/armada/devices" \
++    ARMADA_MODEL="ONEXSUGAR Sugar 1" ARMADA_SLEEP_CONFIG="$WORK/sleep.conf" \
++    ARMADA_MEM_SLEEP_PATH="$WORK/mem_sleep" \
++    "$ROOT/system_files/usr/libexec/armada/device-env" |
++    grep -Fx 'ARMADA_SECONDARY_TOUCHSCREEN=Hynitron\ CST3640\ Touchscreen' >/dev/null
+ 
+ printf '[s2idle] deep\n' >"$WORK/mem_sleep"
+ printf 'suspend_mode=s2idle\n' >"$WORK/sleep.conf"
