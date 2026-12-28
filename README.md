@@ -16,7 +16,19 @@
 
 ## 安装前
 
-**这是源码仓库。** 完整镜像构建需要另备 R5b 基础系统、固件、工具和匹配的模块。仓库未附带整盘镜像、厂商固件、游戏或个人账户数据。可直接在 Linux 上运行源码检查和编译插件。
+## 一键构建
+
+在具备[主机依赖](docs/BUILD.md)的 Ubuntu 24.04 x86_64 上，以普通用户执行。预留 120 GiB Linux 文件系统空间。
+
+```bash
+git clone https://github.com/TwistTsai/ArmadaOS-Sugar1.git
+cd ArmadaOS-Sugar1
+make image
+```
+
+产物为 `out/armada-sugar1-0.1-ufs58-installer.img` 和同名 SHA-256 校验文件。首次构建自动拉取约 5 GiB 的 ArmadaOS arm64 OCI 层，叠加 Sugar 1 设备差异和 R11.1 安装器。无需 R5b 整盘、私有输入包或连接实机。默认使用仓库内的适配内核、固件、模块和插件产物。
+
+## 安装模式
 
 | 安装卡命令 | 适用设备 | 数据变化 |
 | --- | --- | --- |
@@ -40,6 +52,7 @@ node tests/rgb-ui.mjs
 
 | 目录 | 内容 |
 | --- | --- |
+| [upstream/](upstream/) | 官方 OCI 下载、OSTree 部署清单、设备差异和启动配置 |
 | [hardware/](hardware/) | 对应上游提交的设备树、11 个内核补丁、音频拓扑、UCM 和系统集成差异 |
 | [drivers/](drivers/) | xpad、hid-oxp、Sugar 1 触摸模块源码 |
 | [overlay/](overlay/) | 安装目标的系统配置、用户服务、触控桥、旋转与折叠控制 |

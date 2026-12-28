@@ -2,8 +2,8 @@
 set -euo pipefail
 
 WORK=$(realpath ..)
-IMAGE_BUILD="$WORK/r11"
-P3_ROOT="$IMAGE_BUILD/p3-root"
+IMAGE_BUILD=$PWD
+P3_ROOT=$(realpath "$IMAGE_BUILD/p3-root")
 P3_IMG="$IMAGE_BUILD/p3.img"
 COMMIT="$(cat "$WORK/OSTREE_COMMIT")"
 OWNERSHIP="$WORK/oci-ownership.json"
@@ -39,7 +39,7 @@ SPECIAL="$5"
 P3_IMG="$6"
 MKFS_BTRFS="$7"
 python3 "$IMAGE_BUILD/apply-ownership.py" "$P3_ROOT" "$COMMIT" "$OWNERSHIP" "$SPECIAL"
-"$MKFS_BTRFS" -f -L root -U 489b705f-8774-4a6b-8849-3d47fcbd6dd5 -m single --rootdir "$P3_ROOT" --shrink "$P3_IMG"
+"$MKFS_BTRFS" -f -L root -U "${ROOT_FS_UUID:-489b705f-8774-4a6b-8849-3d47fcbd6dd5}" -m single --rootdir "$P3_ROOT" --shrink "$P3_IMG"
 ' _ "$IMAGE_BUILD" "$P3_ROOT" "$COMMIT" "$OWNERSHIP" "$SPECIAL" "$P3_IMG" "$MKFS_BTRFS" > "$IMAGE_BUILD/p3-build.log" 2>&1
 
 P3_SIZE="$(stat -c%s "$P3_IMG")"

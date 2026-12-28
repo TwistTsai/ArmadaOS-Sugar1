@@ -1,0 +1,17 @@
+{
+  "p3-root/ostree/repo/objects/0e/ae9c0b4e5ea86fec4963713aa39126e82c3af80ea6d3f86b96ee88a94874a8.file": "0o4111",
+  "p3-root/ostree/repo/objects/3d/13ec1134e3e5f143e3ceec0f591f29443866f633553bdf889df32ff7a416dc.file": "0o0",
+  "p3-root/ostree/repo/objects/bc/303f56bb411dfdad9c360bb22470030bd26bd8f5376edc9690b829eee0e801.file": "0o0",
+  "p3-root/ostree/repo/objects/c4/02b378b4d287a2d61d106fccc43310442a72338137f758251a328046500660.file": "0o0",
+  "p3-root/ostree/repo/objects/e9/c238a5dfefe8c20755c1c20ef5444cba032745f0be5da311fd5bdb6e34c507.file": "0o0",
+  "p3-root/ostree/deploy/default/deploy/72af4ef40561ebe7484065b9627c5f9d47ca468574ae86db39b9b7722af46e3d.0/var/lib/tailscale": "0o700",
+  "p3-root/ostree/deploy/default/deploy/72af4ef40561ebe7484065b9627c5f9d47ca468574ae86db39b9b7722af46e3d.0/etc/shadow": "0o0",
+  "p3-root/ostree/deploy/default/deploy/72af4ef40561ebe7484065b9627c5f9d47ca468574ae86db39b9b7722af46e3d.0/etc/gshadow": "0o0",
+  "p3-root/ostree/deploy/default/deploy/72af4ef40561ebe7484065b9627c5f9d47ca468574ae86db39b9b7722af46e3d.0/etc/shadow-": "0o0",
+  "p3-root/ostree/deploy/default/deploy/72af4ef40561ebe7484065b9627c5f9d47ca468574ae86db39b9b7722af46e3d.0/etc/gshadow-": "0o0",
+  "p3-root/ostree/deploy/default/deploy/72af4ef40561ebe7484065b9627c5f9d47ca468574ae86db39b9b7722af46e3d.0/usr/etc/shadow": "0o0",
+  "p3-root/ostree/deploy/default/deploy/72af4ef40561ebe7484065b9627c5f9d47ca468574ae86db39b9b7722af46e3d.0/usr/etc/gshadow": "0o0",
+  "p3-root/ostree/deploy/default/deploy/72af4ef40561ebe7484065b9627c5f9d47ca468574ae86db39b9b7722af46e3d.0/usr/etc/shadow-": "0o0",
+  "p3-root/ostree/deploy/default/deploy/72af4ef40561ebe7484065b9627c5f9d47ca468574ae86db39b9b7722af46e3d.0/usr/etc/gshadow-": "0o0",
+  "p3-root/ostree/deploy/default/deploy/72af4ef40561ebe7484065b9627c5f9d47ca468574ae86db39b9b7722af46e3d.0/usr/bin/sudo": "0o4111"
+}

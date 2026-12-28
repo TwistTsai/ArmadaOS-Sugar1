@@ -11,9 +11,11 @@ assert header[510:]==b'\x55\xaa'
 parts=[tuple(x*512 for x in struct.unpack_from('<II',header,454+16*i)) for i in range(4)]
 print(parts)
 assert parts[0]==(MIB,768*MIB) and parts[1]==(769*MIB,512*MIB)
-assert parts[2]==(1281*MIB,18502123520) and sum(parts[-1])==img.stat().st_size
+sd=Path('../sdroot/p3.img')
+sd_size=sd.stat().st_size if sd.exists() else 18502123520
+assert parts[2]==(1281*MIB,sd_size) and sum(parts[-1])==img.stat().st_size
 assert all(sum(a)<=b[0] for a,b in zip(parts,parts[1:]))
-for (start,length),name in zip(parts,('sd/p1.img','sd/p2.img',None)):
+for (start,length),name in zip(parts,('sd/p1.img','sd/p2.img',sd if sd.exists() else None)):
     expected=sha_range(name,0,length) if name else '0e14a35d150d727bbfc14818d5822a280b5cee055d989e30f74b3d38e769fa08'
     assert sha_range(img,start,length)==expected
     print('verified',start)

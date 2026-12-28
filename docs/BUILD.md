@@ -1,42 +1,41 @@
-# 从固定基础系统构建 0.1
+# 从 ArmadaOS 构建 Sugar 1 0.1
 
-## 主机和输入
+## 主机准备
 
-0.1 对应 R11.1 安装器。既有安装卡文件名中的 `r11.1` 在本版新构建时改为 `0.1`。保留原 `/run/sugar1-r11/start` 入口、R10 私有输入包名和 R8 启动标识。
+使用 Ubuntu 24.04 x86_64 或对应的 WSL2 发行版。仓库放在支持硬链接和用户扩展属性的 Linux 文件系统中，例如 `~/src`。预留 120 GiB 和至少 100 万个空闲 inode。构建使用普通用户，要求 `unshare -Urm true` 成功。建议至少 8 GiB 内存。
 
-使用 x86_64 Linux、支持硬链接和扩展属性的本地文件系统、普通用户及可用的用户和挂载命名空间。需要 GNU Make、Bash、Python 3.11+、GNU tar、coreutils、findutils、util-linux、cpio、e2fsprogs、zstd。预留至少 120 GiB。构建过程不需要连接设备。安装卡与内置系统使用不同的根分区 UUID。
-
-本地开发机的 inputs 已就绪。迁移到另一台主机时，在全新仓库根目录放入来自维护者的私有构建包及其同名校验文件后执行
+首次配置主机时安装基础工具。
 
 ```bash
-sha256sum -c sugar1-r10-inputs.tar.zst.sha256
-test ! -e inputs
-tar --zstd --xattrs --acls --no-same-owner -xf sugar1-r10-inputs.tar.zst
-make image
-cd out
-sha256sum -c armada-sugar1-0.1-ufs58-installer.img.sha256
+sudo apt-get update
+sudo apt-get install -y git make ca-certificates curl python3 cpio e2fsprogs util-linux gzip tar coreutils findutils
 ```
 
-维护者可执行 `make export-inputs` 生成私有输入包。包内保留以下结构。
+## 一键构建
 
-| 位置 | 用途 |
-| --- | --- |
-| inputs/base.img | R5b 完整 SD 镜像，复用 MBR 和第三分区 |
-| inputs/base | OSTREE_COMMIT、OSTREE_BOOTSUM、oci-ownership.json、r5b-full 下的 p1-root、p2-root、p3-root 和 special-modes.json |
-| inputs/modules | 经实机测试的三份 7.2.6 模块，指纹见 base.sha256 |
-| inputs/tools | btrfs-root、fakeroot-root、deb-mtools/root、zstd-root |
+```bash
+git clone https://github.com/TwistTsai/ArmadaOS-Sugar1.git
+cd ArmadaOS-Sugar1
+make image
+(cd out && sha256sum -c armada-sugar1-0.1-ufs58-installer.img.sha256)
+```
+
+使用 main 分支。最初的 v0.1 标签保留发布时的构建流程。无需连接实机。镜像生成在 `out/armada-sugar1-0.1-ufs58-installer.img`，构建过程只操作普通文件。
 
 ## 构建流程
 
-1. make image 先跑离线测试与基础镜像校验。build.sh 复制基础树，stage.sh 应用白名单配置。不会复制真实用户目录、联网记录、账号和存档。
-2. 使用 fakeroot 恢复所有权和特殊权限，生成 Btrfs 并执行只读检查。重新生成内置 FAT16、ext4、SD FAT32 和 SD 启动镜像，验证两轮启动文件同步一致。
-3. 将安装工具和清单附加到 SD initramfs。第四分区包含三个独立的 zstd 压缩文件系统。脚本校验启动参数、分区边界、关键文件回读、压缩与解压数据的 SHA-256。
-4. 通过后在 out 生成 IMG、校验值和验证日志。重复构建前先将上一份成品移出 out，执行 `make clean && make image`。clean 只删除 .work。各次构建的时间戳、文件系统元数据和镜像哈希可以不同。
+1. 执行离线测试并检查部署清单、设备差异和模块指纹。用主机的 APT 索引下载 btrfs-progs、fakeroot、mtools、dosfstools、zstd 和依赖，通过 dpkg-deb 解到工作目录。
+2. 从 `ghcr.io/armada-os/armada` 读取 arm64 OCI 清单，摘要为 `sha256:8bc1083e7a46f79049c8780e84ba35dabed301e45deae6b52a11823b84e5291d`。核对架构和 [上游提交](../hardware/UPSTREAM)，校验每一层。首次下载约 5 GiB。可用 `ARMADA_OCI=/path/to/oci make image` 指定含 blobs/sha256 的缓存。
+3. 按 [部署清单](../upstream/) 从原版 OCI 匹配文件内容，应用 Sugar 1 差异，恢复 OSTree 对象、硬链接、用户扩展属性、权限和归属。启动配置沿用 selinux=0。重新生成早期启动配置、SD 根文件系统和 MBR。
+4. 将 R11 双屏服务、Sugar Control、设备驱动和系统配置叠加到内置系统。重建独立 UUID 的 Btrfs、FAT 和 ext4 文件系统。生成 R11.1 双系统安装器与压缩载荷。
+5. 核对启动参数、启动文件同步结果、分区边界、Btrfs 文件回读、三个压缩载荷及解压后内容。校验成功才发布到 out。时间戳和文件系统元数据可导致不同构建的镜像哈希不同。
 
-## 开发驱动
+## 缓存和重建
 
-以与 #17 完全匹配的已编译内核树为 KDIR，需要生成过 Module.symvers。运行 `KDIR=/path/to/linux-7.2.6 CROSS_COMPILE=aarch64-linux-gnu- make drivers`，产物在 .work/modules。交叉工具链必须已加入 PATH。出厂构建默认使用已实测模块。驱动变更经实机验证后再替换 inputs/modules 中的对应文件，将 xpad.ko 命名为 sugar1-xpad.ko，并更新 base.sha256 和私有包。更换内核还需同步启动文件、模块 ABI 与版本检查。
+下载中断时，运行 `make clean && make image`。clean 会删除 .work，保留 .cache 下的 OCI 层和 APT 包，也保留 out。已有成品时先将它和校验文件移出 out。只检查代码和部署清单可运行 `make check`。保留的 `make legacy-image` 专供已有完整旧 inputs 的开发环境。
 
-## GitHub
+## 更换设备组件
 
-只发布此仓库的受控文件。inputs、out、.work 和原始日志均留在本地。工作流仅测试源码和插件，不依赖私有输入。发布前核对 git ls-files 和 git diff --cached，禁止把私有输入包作为源码附件。
+默认使用已适配的 Linux 7.2.6 #17、配套设备树和驱动二进制。上游源码补丁见 [硬件适配](../hardware/README.md)。修改内核或设备树后需要同步更新部署清单和匹配的设备差异。修改插件后先执行 `make plugin`，再构建镜像。
+
+要重编外置驱动，请准备生成过 Module.symvers 的匹配内核树和交叉工具链，执行 `KDIR=/path/to/linux-7.2.6 CROSS_COMPILE=aarch64-linux-gnu- make drivers`。产物在 .work/modules。实机验证通过后，用 gzip -n 更新 upstream/modules 下对应文件，xpad.ko 对应 sugar1-xpad.ko.gz，同步更新 base.sha256 和 upstream/SHA256SUMS。

@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 test -z "${PYTHONOPTIMIZE:-}"
-for f in *.sh installer/*.sh installer/tree/usr/lib/sugar1-r11/* overlay/home/.local/lib/sugar1/plasma-bus; do bash -n "$f"; done
+for f in *.sh upstream/*.sh installer/*.sh installer/tree/usr/lib/sugar1-r11/* overlay/home/.local/lib/sugar1/plasma-bus; do bash -n "$f"; done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cat installer/{base,installer}.inc > "$tmp/install.py"
@@ -36,4 +36,5 @@ python3 -B tests/rgb.py
 python3 -B tests/plugin_rgb.py
 python3 -B tests/r11.py
 python3 -B tests/release.py
+python3 -B tests/upstream.py
 echo 'Offline checks passed'

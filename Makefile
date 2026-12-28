@@ -1,5 +1,5 @@
 SHELL := /bin/bash
-.PHONY: check image plugin drivers clean export-inputs
+.PHONY: legacy-image check image plugin drivers clean export-inputs
 check:
 	bash check.sh
 plugin:
@@ -7,6 +7,9 @@ plugin:
 drivers:
 	bash drivers.sh
 image: check
+	bash upstream/prepare.sh
+	INPUTS="$(CURDIR)/.work/native-inputs" bash release.sh
+legacy-image: check
 	bash release.sh
 clean:
 	@test ! -L .work

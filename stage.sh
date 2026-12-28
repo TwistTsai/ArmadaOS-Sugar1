@@ -6,7 +6,7 @@ h=$base/var/home/armada
 cp -a "$PORT/overlay/etc/." "$e/"
 cp -a "$PORT/overlay/var/." "$base/var/"
 cp -a "$PORT/overlay/home/." "$h/"
-cp "$PORT"/inputs/modules/{sugar1-xpad,hid-oxp,sugar1_touch}.ko "$e/armada/"
+cp "${INPUTS:-$PORT/inputs}"/modules/{sugar1-xpad,hid-oxp,sugar1_touch}.ko "$e/armada/"
 install -Dm644 "$e/../usr/share/icons/hicolor/48x48/apps/steam.png" "$h/.local/share/icons/hicolor/48x48/apps/steam.png"
 plugin=$h/homebrew/plugins/sugar1-controls
 mkdir -p "$plugin"
