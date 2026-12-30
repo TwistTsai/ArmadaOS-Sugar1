@@ -1,5 +1,9 @@
 # ArmadaOS for ONEXSUGAR Sugar 1 · 0.1.1
 
+> **发布说明**
+>
+> 本项目由 ChatGPT 辅助完成。由于本人没有代码审查能力，本仓库仅发布工程文件和构建说明，**不提供预构建的安装镜像**。如需安装，请按照下文的[构建流程](#构建)自行生成镜像。
+
 用 [ArmadaOS 官方 arm64 OCI](https://github.com/armada-os/armada/pkgs/container/armada) 和仓库内的设备文件构建 Android + ArmadaOS 双系统 microSD 安装卡。无需掌机、原厂 OTA 或旧版镜像。**安装前请阅读[安装说明](#使用)，首装会清空 Android 用户数据。**
 
 ## 功能与验证范围
@@ -192,4 +196,4 @@ Steam 游戏模式和桌面共用 PipeWire 的「Sugar 1 Speakers」输出。内
 
 本项目基于 [Armada](https://github.com/armada-os/armada)、[Linux](https://www.kernel.org/) 及 [OpenABL](https://github.com/OpenHandheldCollective/OpenABL)。保留 [Armada 原始许可声明](LICENSE.md)、[GPL v2 正文](COPYING)、源码署名和 SPDX 标识。Armada 原创软件和脚本采用 GPL-2.0-or-later。上游引用的 Universal Blue、Bazzite、ROCKNIX 和其他组件沿用各自条款，对现有组件的修改沿用该组件的许可。
 
-本项目由 AI 辅助完成，使用范围包括代码编写、驱动适配、日志分析、构建流程和文档整理。硬件测试范围见上表。本项目由社区维护，并非 ArmadaOS 或设备厂商的官方发行版。
+本项目由 ChatGPT 辅助完成，使用范围包括代码编写、驱动适配、日志分析、构建流程和文档整理。硬件测试范围见上表。本项目由社区维护，并非 ArmadaOS 或设备厂商的官方发行版。
