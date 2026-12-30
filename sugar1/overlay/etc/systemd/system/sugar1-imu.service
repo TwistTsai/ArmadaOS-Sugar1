@@ -1,0 +1,15 @@
+[Unit]
+Description=Follow Sugar 1 controller orientation for motion input
+After=inputplumber.service
+PartOf=inputplumber.service
+ConditionPathExists=/etc/inputplumber/devices.d/00-sugar1.yaml
+
+[Service]
+EnvironmentFile=-/run/armada/gyro.env
+ExecCondition=/bin/sh -c 'test "$INPUTPLUMBER_FASTRPC" = 1'
+ExecStart=/usr/bin/python3 /etc/armada/sugar1-ssc watch
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes

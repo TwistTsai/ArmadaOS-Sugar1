@@ -1,0 +1,1911 @@
+#!/usr/bin/env python3
+import configparser
+import grp
+import io
+import json
+import os
+import pwd
+import re
+import selectors
+import shlex
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, "/usr/lib/armada")
+import armada_auto_hdr
+import armada_game_tweaks
+import armada_perf
+
+sys.path.append("/etc/armada")
+import sugar1_controller
+import sugar1_hw
+
+SOCKET = Path("/run/armada/control.sock")
+SESSION_SOCKET = Path(armada_perf.SESSION_SOCKET)
+ABL_VERSION_TOOL = "/usr/libexec/openabl-updater/abl-version"
+RGB_TOOL = "/usr/bin/armada-rgb"
+ABL_PARTITIONS = (
+    ("A", "/dev/disk/by-partlabel/abl_a"),
+    ("B", "/dev/disk/by-partlabel/abl_b"),
+)
+MAX_REQUEST = 1024 * 1024
+CLIENT_TIMEOUT = 5
+CONTROLLER_TYPES = {"deck-uhid", "xbox-series", "xb360", "ds5"}
+INTERCEPT_MODES = {"overlay", "reset"}
+SWIPE_GESTURES_CONFIG = Path("/etc/armada/swipe-gestures.conf")
+GYRO_CONFIG = Path("/etc/armada/gyro.conf")
+SSC_DATA = Path("/usr/share/armada/ssc")
+SLEEP_CONFIG = Path("/etc/armada/sleep.conf")
+SUSPEND_MODE_KEY = "suspend_mode"
+NM_IGNORE_SLEEP = Path("/etc/NetworkManager/ignore-sleep")
+MEM_SLEEP_PATH = Path("/sys/power/mem_sleep")
+STEAMOSCTL = "/usr/bin/steamosctl"
+STEAMOS_MANAGER_STATE = Path("/var/home/armada/.config/steamos-manager/state.toml")
+DESKTOP_SESSION_FOR_MODE = {
+    "desktop": "armada-plasma.desktop",
+    "mobile": "armada-plasma-mobile.desktop",
+}
+BOTTOM_SCREEN_SERVICE = "armada-bottom-screen.service"
+GAME_MODE_SERVICE = "gamescope-session-plus@steam.service"
+PLASMA_SESSION = "/usr/libexec/armada/armada-plasma-session"
+BOTTOM_SCREEN_BRIGHTNESS_PATH = Path("/etc/armada/bottom-screen-brightness")
+BOTTOM_SCREEN_BRIGHTNESS_RESTORE_INTERVAL = 2
+SUGAR1_PLASMA_SERVICE = "sugar1-plasma.service"
+SUGAR1_BOTTOM_SERVICE = "sugar1-bottom.service"
+SUGAR1_LEASE_SOCKET = Path("/tmp/gamescope-lease.sock")
+SUGAR1_POWER_BIN = "/usr/bin/armada-power"
+SUGAR1_POWER_BASE = Path("/usr/share/armada/power-profiles.conf")
+SUGAR1_POWER_OVERRIDE = Path("/etc/armada/power-profiles.conf")
+SUGAR1_FAN_CURVES = ("relaxed", "moderate", "aggressive")
+SUGAR1_PROFILES = ("eco", "balanced", "performance")
+SUGAR1_RGB_STATE = Path("/var/lib/armada/sugar1-rgb.json")
+SUGAR1_RGB_LED = Path("/sys/class/leds/oxp:rgb:joystick_rings/device")
+SUGAR1_RGB_DESCRIPTOR = bytes.fromhex(
+    "0600ff0901a101090215002600ff750895408106090215002600ff750895409106c0"
+)
+SUGAR1_RGB_DEFAULT = {"on": False, "mode": -1, "level": 2, "color": [248, 72, 9]}
+BACKLIGHT_ROOT = Path("/sys/class/backlight")
+DRM_ROOT = Path("/sys/class/drm")
+FOLD_HALL_DIR = Path("/sys/devices/platform/sugar1_fold_hall")
+GAMEPAD_UPGRADE_DIRS = (
+    Path("/sys/bus/platform/devices/gamepad_upgrade"),
+    Path("/sys/devices/platform/gamepad_upgrade"),
+    Path("/sys/devices/platform/soc/soc:gamepad_upgrade"),
+)
+I2C_DEVICES_ROOT = Path("/sys/bus/i2c/devices")
+KSCREEN_DOCTOR = "/usr/bin/kscreen-doctor"
+KSCREENCTL = "/usr/bin/kscreenctl"
+SETUP_DUAL_SCREEN = "/usr/libexec/armada/setup-dual-screen"
+DISPLAY_MODE_PATH = Path("/etc/armada/display-mode")
+DISPLAY_MODES = {"single", "dual"}
+PANEL_ORIENTATIONS = {"normal", "left", "right", "inverted"}
+ALSA_CARDS_PATH = Path("/proc/asound/cards")
+AMIXER = "/usr/bin/amixer"
+AUDIO_CHANNEL_SWAP_CONTROL = "Speaker Channel Swap"
+AUDIO_CHANNEL_SWAP_PATH = Path("/etc/armada/audio-channel-swap")
+DEVICE_ENV = os.environ.get("ARMADA_DEVICE_ENV", "/usr/libexec/armada/device-env")
+CONFIG_PATHS = {
+    "power": Path("/etc/armada/power-profiles.conf"),
+    "tweaks": Path("/etc/armada/game-tweaks.json"),
+    "calibration": Path("/etc/armada/input-calibration.json"),
+    "compat-applied": Path("/var/lib/armada/compat-applied.json"),
+}
+PERF = None
+CALIBRATION_PARAMS = (
+    "axis_leftx_min",
+    "axis_leftx_center",
+    "axis_leftx_max",
+    "axis_leftx_deadzone",
+    "axis_leftx_antideadzone",
+    "axis_lefty_min",
+    "axis_lefty_center",
+    "axis_lefty_max",
+    "axis_lefty_deadzone",
+    "axis_lefty_antideadzone",
+    "axis_rightx_min",
+    "axis_rightx_center",
+    "axis_rightx_max",
+    "axis_rightx_deadzone",
+    "axis_rightx_antideadzone",
+    "axis_righty_min",
+    "axis_righty_center",
+    "axis_righty_max",
+    "axis_righty_deadzone",
+    "axis_righty_antideadzone",
+    "trigger_left_max",
+    "trigger_left_deadzone",
+    "trigger_left_antideadzone",
+    "trigger_right_max",
+    "trigger_right_deadzone",
+    "trigger_right_antideadzone",
+)
+CALIBRATION_BACKENDS = {
+    "mangmi": Path("/sys/module/mangmi_pocket_max/parameters"),
+    "rsinput": Path("/sys/module/rsinput/parameters"),
+    "retroid": Path("/sys/module/retroid/parameters"),
+}
+
+
+def atomic_write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+
+
+def run(command, timeout=20):
+    subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
+
+
+def ssh_enabled():
+    result = subprocess.run(
+        ["/usr/bin/systemctl", "is-active", "sshd"],
+        check=False,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=5,
+    )
+    return result.stdout.strip() == "active"
+
+
+def mtp_enabled():
+    result = subprocess.run(
+        ["/usr/bin/systemctl", "is-active", "armada-mtp.service"],
+        check=False,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=5,
+    )
+    return result.stdout.strip() == "active"
+
+
+def write_sleep_config(mode):
+    try:
+        lines = SLEEP_CONFIG.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        lines = []
+    output = []
+    written = False
+    for line in lines:
+        key, sep, _value = line.partition("=")
+        if sep and key.strip() == SUSPEND_MODE_KEY:
+            if not written:
+                output.append(f"{SUSPEND_MODE_KEY}={mode}")
+                written = True
+            continue
+        output.append(line)
+    if not written:
+        output.append(f"{SUSPEND_MODE_KEY}={mode}")
+    atomic_write(SLEEP_CONFIG, "\n".join(output) + "\n")
+
+
+def set_networkmanager_sleep_allowed(allow_sleep):
+    if allow_sleep:
+        NM_IGNORE_SLEEP.unlink(missing_ok=True)
+    else:
+        NM_IGNORE_SLEEP.touch()
+
+def get_desktop_mode() -> str:
+    # steamos-manager (steamosctl set-default-desktop-session) is the source of truth
+    try:
+        text = STEAMOS_MANAGER_STATE.read_text(encoding="utf-8")
+    except OSError:
+        return "desktop"
+
+    match = re.search(r'(?m)^desktop_session\s*=\s*"([^"]*)"', text)
+    session = match.group(1) if match else ""
+    for mode, mode_session in DESKTOP_SESSION_FOR_MODE.items():
+        if session == mode_session:
+            return mode
+    return "desktop"
+
+
+def set_desktop_mode(mode: str):
+    if mode not in DESKTOP_SESSION_FOR_MODE:
+        raise ValueError("invalid desktop mode")
+
+    steamosctl("set-default-desktop-session", DESKTOP_SESSION_FOR_MODE[mode])
+
+def select_mem_sleep(mode):
+    if mode == "s2idle":
+        MEM_SLEEP_PATH.write_text(f"{mode}\n", encoding="utf-8")
+
+
+def device_env():
+    result = subprocess.check_output([DEVICE_ENV], text=True, timeout=5)
+    env = {}
+    for line in result.splitlines():
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        try:
+            env[key] = shlex.split(value)[0] if value else ""
+        except ValueError:
+            env[key] = value
+    return env
+
+
+def bottom_screen_supported():
+    env = device_env()
+    return bool(
+        env.get("ARMADA_SECONDARY_CONNECTOR")
+        and env.get("ARMADA_SECONDARY_TOUCHSCREEN")
+    )
+
+
+def session_user_command(*command):
+    user = os.environ.get("ARMADA_SESSION_USER", "armada")
+    account = pwd.getpwnam(user)
+    return [
+        "/usr/bin/runuser", "-u", user, "--", "env",
+        f"HOME={account.pw_dir}",
+        f"XDG_RUNTIME_DIR=/run/user/{account.pw_uid}",
+        f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{account.pw_uid}/bus",
+        *command,
+    ]
+
+
+def session_systemctl(*args, check=True, timeout=30):
+    result = subprocess.run(
+        session_user_command("/usr/bin/systemctl", "--user", *args),
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=timeout,
+    )
+    if check and result.returncode != 0:
+        raise RuntimeError("could not update bottom-screen service")
+    return result
+
+
+def steamosctl(*args, timeout=10):
+    result = subprocess.run(
+        session_user_command(STEAMOSCTL, *args),
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=timeout,
+    )
+    if result.returncode != 0:
+        raise RuntimeError((result.stderr or "steamosctl failed").strip())
+    return result.stdout.strip()
+
+
+def start_bottom_screen():
+    subprocess.run(
+        session_user_command(PLASMA_SESSION, "--start-bottom"),
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+    )
+
+
+def bottom_screen_enabled():
+    if sugar1_supported():
+        return sugar1_enabled()
+    return session_systemctl(
+        "is-enabled", "--quiet", BOTTOM_SCREEN_SERVICE, check=False, timeout=5,
+    ).returncode == 0
+
+
+def sugar1_supported():
+    return device_env().get("ARMADA_DEVICE_ID") == "onexsugar-sugar1"
+
+
+def sugar1_enabled():
+    return session_systemctl(
+        "is-active", "--quiet", SUGAR1_PLASMA_SERVICE, check=False, timeout=5
+    ).returncode == 0
+
+
+def sugar1_ready():
+    if not SUGAR1_LEASE_SOCKET.is_socket():
+        return False
+    return session_systemctl(
+        "is-active", "--quiet", GAME_MODE_SERVICE, check=False, timeout=5
+    ).returncode == 0
+
+
+def sugar1_power_status():
+    result = subprocess.run(
+        [SUGAR1_POWER_BIN, "status"],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=18,
+        env={"PATH": "/usr/bin:/usr/sbin", "LANG": "C.UTF-8"},
+    )
+    if result.returncode != 0:
+        raise RuntimeError((result.stderr.strip()[-400:] or "armada-power status failed"))
+    return dict(
+        line.split("=", 1)
+        for line in result.stdout.splitlines()
+        if "=" in line
+    )
+
+
+def sugar1_telemetry():
+    power = sugar1_power_status()
+    profile = power.get("profile", "")
+    if not profile:
+        raise RuntimeError("armada-power did not report a profile")
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read([str(SUGAR1_POWER_BASE), "/etc/armada/sugar1-power.conf", str(SUGAR1_POWER_OVERRIDE)])
+    curve = parser.get(
+        "profile." + profile.lower(), "fan_curve", fallback=""
+    ).strip().removeprefix("sugar1_")
+    return {
+        "profile": profile,
+        "curve": curve,
+        "rpm": power.get("fan_rpm", "—"),
+        "pwm": power.get("fan_pwm", "—"),
+        "temp": power.get("temperature", "—"),
+        "warning": "",
+    }
+
+
+def sugar1_side():
+    state = gamepad_state()
+    if not state.get("supported"):
+        return "未检测到"
+    return {0: "逆时针 90°", 1: "顺时针 90°"}.get(state.get("status"), "未知")
+
+
+def sugar1_rgb_node():
+    device = SUGAR1_RGB_LED.resolve(strict=True)
+    uevent = (device / "uevent").read_text(encoding="utf-8", errors="replace").splitlines()
+    if ("HID_ID=0003:00001A86:0000FE00" not in uevent
+            or (device.parent / "bInterfaceNumber").read_text().strip() != "02"
+            or (device / "report_descriptor").read_bytes() != SUGAR1_RGB_DESCRIPTOR):
+        raise RuntimeError("手柄 HID 接口不匹配")
+    nodes = list((device / "hidraw").glob("hidraw*"))
+    if len(nodes) != 1:
+        raise RuntimeError("找不到唯一的手柄灯效接口")
+    return Path("/dev") / nodes[0].name
+
+
+def sugar1_rgb_validate(config):
+    if (not isinstance(config, dict) or config.keys() != SUGAR1_RGB_DEFAULT.keys()
+            or type(config["on"]) is not bool
+            or type(config["mode"]) is not int or not -1 <= config["mode"] <= 9
+            or type(config["level"]) is not int or not 1 <= config["level"] <= 4
+            or not isinstance(config["color"], list) or len(config["color"]) != 3
+            or not all(type(value) is int and 0 <= value <= 255 for value in config["color"])):
+        raise ValueError("灯光参数无效")
+    return config
+
+
+def sugar1_rgb_status():
+    try:
+        config = sugar1_rgb_validate(json.loads(SUGAR1_RGB_STATE.read_text()))
+        saved = True
+    except (OSError, ValueError):
+        config = {**SUGAR1_RGB_DEFAULT, "color": list(SUGAR1_RGB_DEFAULT["color"])}
+        saved = False
+    try:
+        available = sugar1_rgb_node().exists()
+    except (OSError, RuntimeError):
+        available = False
+    return {**config, "saved": saved, "available": available}
+
+
+def sugar1_rgb_reports(config):
+    sugar1_rgb_validate(config)
+
+    def report(code):
+        buffer = bytearray(65)
+        buffer[1:5] = bytes([0xB8, 0x3F, 1, code])
+        buffer[-2:] = b"\x3f\xb8"
+        return buffer
+
+    power = report(0xFD)
+    power[5:8] = bytes([config["on"], 5, config["level"]])
+    if not config["on"]:
+        return [power]
+    if config["mode"] == -1:
+        effect = report(0xFE)
+        effect[9:11] = b"\xfe\xfe"
+        effect[13:16] = bytes(config["color"])
+    else:
+        effect = report(config["mode"])
+        effect[6] = 2
+    return [power, effect]
+
+
+def sugar1_rgb_apply(config):
+    reports = sugar1_rgb_reports(config)
+    node = sugar1_rgb_node()
+    SUGAR1_RGB_STATE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=SUGAR1_RGB_STATE.parent, delete=False) as tmp:
+        path = Path(tmp.name)
+    try:
+        path.write_text(json.dumps(config))
+        with node.open("r+b", buffering=0) as device:
+            for packet in reports:
+                if os.write(device.fileno(), packet) != len(packet):
+                    raise OSError("手柄灯效指令写入不完整")
+                time.sleep(0.25)
+        os.replace(path, SUGAR1_RGB_STATE)
+    finally:
+        path.unlink(missing_ok=True)
+    return sugar1_rgb_status()
+
+
+def sugar1_write_config(text):
+    SUGAR1_POWER_OVERRIDE.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        "w", dir=SUGAR1_POWER_OVERRIDE.parent, delete=False
+    ) as stream:
+        stream.write(text)
+        stream.flush()
+        os.fchmod(stream.fileno(), 0o644)
+        os.fsync(stream.fileno())
+        path = Path(stream.name)
+    try:
+        os.replace(path, SUGAR1_POWER_OVERRIDE)
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def sugar1_fan(curve):
+    if curve not in SUGAR1_FAN_CURVES:
+        raise ValueError("未知曲线")
+    profile = sugar1_power_status().get("profile", "").lower()
+    if profile not in SUGAR1_PROFILES:
+        raise ValueError("未知性能档")
+    old = SUGAR1_POWER_OVERRIDE.read_text() if SUGAR1_POWER_OVERRIDE.exists() else None
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read_string(old or "")
+    section = "profile." + profile
+    if not parser.has_section(section):
+        parser.add_section(section)
+    selected = curve
+    parser.set(section, "fan_curve", selected)
+    output = io.StringIO()
+    parser.write(output, space_around_delimiters=False)
+    sugar1_write_config(output.getvalue())
+    try:
+        subprocess.run(
+            [SUGAR1_POWER_BIN, "reload"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=18,
+        )
+        if not SUGAR1_POWER_OVERRIDE.exists() or sugar1_power_status().get("fan_mode") != "managed":
+            raise RuntimeError("温控配置被拒绝")
+    except Exception:
+        if old is None:
+            SUGAR1_POWER_OVERRIDE.unlink(missing_ok=True)
+        else:
+            sugar1_write_config(old)
+        subprocess.run(
+            [SUGAR1_POWER_BIN, "reload"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=18,
+        )
+        raise
+    return sugar1_status()
+
+
+def sugar1_screen(enabled):
+    if enabled:
+        if not sugar1_ready():
+            raise RuntimeError("游戏模式尚未分配小屏")
+        try:
+            session_systemctl("start", SUGAR1_PLASMA_SERVICE)
+            time.sleep(1.5)
+            if not sugar1_enabled():
+                raise RuntimeError("小屏 Plasma 启动失败")
+        except Exception:
+            session_systemctl(
+                "stop", SUGAR1_PLASMA_SERVICE, SUGAR1_BOTTOM_SERVICE, check=False
+            )
+            raise
+    else:
+        session_systemctl("stop", SUGAR1_PLASMA_SERVICE, SUGAR1_BOTTOM_SERVICE)
+
+
+def sugar1_status():
+    try:
+        side = sugar1_side()
+    except (OSError, RuntimeError, ValueError):
+        side = "未检测到"
+    try:
+        telemetry = sugar1_telemetry()
+    except Exception as error:
+        telemetry = {
+            "profile": "温控暂不可用",
+            "curve": "",
+            "rpm": "—",
+            "pwm": "—",
+            "temp": "—",
+            "warning": str(error),
+        }
+    try:
+        fold = fold_hall_state()
+        folded = bool(fold["folded"]) if fold.get("supported") else False
+    except (OSError, RuntimeError, ValueError):
+        folded = False
+    return {
+        **telemetry,
+        "supported": sugar1_supported(),
+        "rgb": sugar1_rgb_status(),
+        "side": side,
+        "enabled": sugar1_enabled(),
+        "ready": sugar1_ready(),
+        "lease": SUGAR1_LEASE_SOCKET.is_socket(),
+        "folded": folded,
+    }
+
+
+def secondary_backlight(env=None):
+    env = device_env() if env is None else env
+    name = env.get("ARMADA_SECONDARY_BACKLIGHT", "")
+    if not name or name in {".", ".."} or "/" in name:
+        return None
+    path = BACKLIGHT_ROOT / name
+    if not path.is_dir():
+        return None
+    return path
+
+
+def read_backlight_brightness(path):
+    if path is None:
+        return None
+    try:
+        brightness = int((path / "brightness").read_text().strip())
+        maximum = int((path / "max_brightness").read_text().strip())
+    except (OSError, ValueError):
+        return None
+    if maximum <= 0:
+        return None
+    return max(0, min(100, round(brightness * 100 / maximum)))
+
+
+def bottom_screen_brightness(env=None):
+    return read_backlight_brightness(secondary_backlight(env))
+
+
+def bottom_screen_active(env=None):
+    env = device_env() if env is None else env
+    connector = env.get("ARMADA_SECONDARY_CONNECTOR", "")
+    return drm_output_enabled(connector)
+
+
+def drm_output_enabled(connector):
+    if not connector or any(char in connector for char in "/.*?[]"):
+        return False
+    for path in DRM_ROOT.glob(f"card[0-9]*-{connector}"):
+        try:
+            if (path / "enabled").read_text().strip() == "enabled":
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def drm_output_present(connector):
+    if not connector or any(char in connector for char in "/.*?[]"):
+        return False
+    return any(DRM_ROOT.glob(f"card[0-9]*-{connector}"))
+
+
+def fold_hall_state():
+    folded_path = FOLD_HALL_DIR / "folded"
+    raw_path = FOLD_HALL_DIR / "hall_raw"
+    if not folded_path.is_file():
+        return {"supported": False, "hall_raw": None, "folded": None}
+    try:
+        folded = int(folded_path.read_text().strip())
+        hall_raw = int(raw_path.read_text().strip()) if raw_path.is_file() else None
+    except (OSError, ValueError) as error:
+        raise RuntimeError("could not read fold Hall sensor") from error
+    return {
+        "supported": True,
+        "hall_raw": hall_raw,
+        "folded": bool(folded),
+    }
+
+
+def gamepad_upgrade_dir():
+    for path in GAMEPAD_UPGRADE_DIRS:
+        if (path / "gamepad_status").is_file():
+            return path
+    for base in (Path("/sys/devices/platform"), Path("/sys/devices/platform/soc")):
+        for path in sorted(base.glob("*gamepad*upgrade*")):
+            if (path / "gamepad_status").is_file():
+                return path
+    return None
+
+
+def gamepad_state():
+    directory = gamepad_upgrade_dir()
+    if directory is None:
+        return {"supported": False, "status": None, "flipped": None}
+    try:
+        status = int((directory / "gamepad_status").read_text().strip())
+    except (OSError, ValueError) as error:
+        raise RuntimeError("could not read gamepad Hall sensor") from error
+    return {
+        "supported": True,
+        "status": status,
+        "flipped": bool(status),
+    }
+
+
+def small_touch_power_path():
+    fallback = None
+    for client in sorted(I2C_DEVICES_ROOT.glob("*-001a")):
+        power = client / "power_enabled"
+        if not power.is_file():
+            continue
+        compatible = client / "of_node" / "compatible"
+        try:
+            if compatible.is_file() and "hyn,3640" in compatible.read_text(errors="ignore"):
+                return power
+        except OSError:
+            pass
+        fallback = fallback or power
+    return fallback
+
+
+def small_touch_power_enabled():
+    path = small_touch_power_path()
+    if path is None:
+        return None
+    try:
+        return int(path.read_text().strip()) == 1
+    except (OSError, ValueError):
+        return None
+
+
+def set_small_touch_power(enabled):
+    path = small_touch_power_path()
+    if path is None:
+        return False
+    try:
+        value = "1" if enabled else "0"
+        if path.read_text().strip() != value:
+            path.write_text(f"{value}\n")
+    except OSError as error:
+        raise RuntimeError("could not update small-screen touch power") from error
+    return True
+
+
+def small_screen_state():
+    env = device_env()
+    connector = env.get("ARMADA_SECONDARY_CONNECTOR", "")
+    touch_enabled = small_touch_power_enabled()
+    if sugar1_supported():
+        return {
+            "supported": True,
+            "connector": connector,
+            "display_enabled": sugar1_enabled(),
+            "touch_power_enabled": touch_enabled,
+        }
+    return {
+        "supported": bool(connector)
+        and (touch_enabled is not None or drm_output_present(connector)),
+        "connector": connector,
+        "display_enabled": drm_output_enabled(connector),
+        "touch_power_enabled": touch_enabled,
+    }
+
+
+def set_small_screen_display(connector, enabled):
+    action = "enable" if enabled else "disable"
+    result = subprocess.run(
+        session_user_command(KSCREEN_DOCTOR, f"output.{connector}.{action}"),
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=10,
+    )
+    if result.returncode == 0:
+        return True
+    try:
+        fallback = subprocess.run(
+            session_user_command(KSCREENCTL, connector, "set-enabled", "on" if enabled else "off"),
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
+        return fallback.returncode == 0
+    except OSError:
+        return False
+
+
+def display_connectors(target="both", env=None):
+    if target not in {"primary", "secondary", "both"}:
+        raise ValueError("invalid display target")
+    env = device_env() if env is None else env
+    primary = env.get("ARMADA_PRIMARY_CONNECTOR", "")
+    secondary = env.get("ARMADA_SECONDARY_CONNECTOR", "")
+    if target == "primary":
+        return [primary] if primary else []
+    if target == "secondary":
+        return [secondary] if secondary else []
+    return [connector for connector in (primary, secondary) if connector]
+
+
+def set_screen_orientations(connectors, orientation):
+    if orientation not in PANEL_ORIENTATIONS:
+        raise ValueError("invalid panel orientation")
+    targets = [
+        f"output.{connector}.rotation.{orientation}"
+        for connector in connectors
+    ]
+    if not targets:
+        return False
+    result = subprocess.run(
+        session_user_command(KSCREEN_DOCTOR, *targets),
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=10,
+    )
+    return result.returncode == 0
+
+
+def setup_dual_screen():
+    result = subprocess.run(
+        session_user_command(SETUP_DUAL_SCREEN),
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=20,
+    )
+    return result.returncode == 0
+
+
+def saved_display_mode():
+    try:
+        mode = DISPLAY_MODE_PATH.read_text().strip()
+    except OSError:
+        return None
+    return mode if mode in DISPLAY_MODES else None
+
+
+def display_state():
+    env = device_env()
+    primary = env.get("ARMADA_PRIMARY_CONNECTOR", "")
+    secondary = env.get("ARMADA_SECONDARY_CONNECTOR", "")
+    secondary_enabled = drm_output_enabled(secondary)
+    mode = saved_display_mode() or ("dual" if secondary_enabled else "single")
+    return {
+        "supported": bool(primary and secondary),
+        "mode": mode,
+        "primary_connector": primary,
+        "secondary_connector": secondary,
+        "secondary_display_enabled": secondary_enabled,
+        "fold_hall": fold_hall_state(),
+        "gamepad": gamepad_state(),
+    }
+
+
+def sugar1_alsa_card():
+    try:
+        cards = ALSA_CARDS_PATH.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in cards.splitlines():
+        lowered = line.lower()
+        if "sugar1" not in lowered and "onexsugar sugar 1" not in lowered:
+            continue
+        match = re.search(r"\[\s*([^\]]+)\s*\]", line)
+        if match:
+            return match.group(1).strip()
+    return None
+
+
+def read_audio_channel_swap(card):
+    result = subprocess.run(
+        [AMIXER, "-c", card, "cget", f"name={AUDIO_CHANNEL_SWAP_CONTROL}"],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if result.returncode != 0:
+        return None
+    match = re.search(r"values=(on|off|1|0)\b", result.stdout, re.IGNORECASE)
+    if not match:
+        return None
+    return match.group(1).lower() in {"on", "1"}
+
+
+def apply_audio_channel_swap(card, swapped):
+    result = subprocess.run(
+        [
+            AMIXER, "-c", card, "cset",
+            f"name={AUDIO_CHANNEL_SWAP_CONTROL}",
+            "on" if swapped else "off",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    return result.returncode == 0
+
+
+def audio_channel_state():
+    card = sugar1_alsa_card()
+    if not card:
+        return {"supported": False, "swapped": None, "card": None}
+    swapped = read_audio_channel_swap(card)
+    if swapped is None:
+        return {"supported": False, "swapped": None, "card": card}
+    return {"supported": True, "swapped": swapped, "card": card}
+
+
+def saved_bottom_screen_brightness():
+    try:
+        brightness = int(BOTTOM_SCREEN_BRIGHTNESS_PATH.read_text().strip())
+    except (OSError, ValueError):
+        return None
+    return brightness if 0 <= brightness <= 100 else None
+
+
+def apply_bottom_screen_brightness(brightness, path=None):
+    path = path or secondary_backlight()
+    if path is None:
+        raise RuntimeError("bottom-screen brightness is not supported on this device")
+    try:
+        maximum = int((path / "max_brightness").read_text().strip())
+        if maximum <= 0:
+            raise ValueError
+        value = round(brightness * maximum / 100)
+        (path / "brightness").write_text(f"{value}\n")
+    except (OSError, ValueError) as error:
+        raise RuntimeError("could not update bottom-screen brightness") from error
+
+    applied = read_backlight_brightness(path)
+    if applied is None:
+        raise RuntimeError("could not read bottom-screen brightness")
+    return applied
+
+
+def is_gamescope_running() -> bool:
+    """Check if gamescope is running (for gaming mode detection)."""
+    try:
+        result = subprocess.run(
+            ["pidof", "gamescope"],
+            capture_output=True, timeout=1,
+        )
+        if result.returncode == 0:
+            return True
+        result = subprocess.run(
+            ["pidof", "gamescope-wl"],
+            capture_output=True, timeout=1,
+        )
+        return result.returncode == 0
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        return False
+
+
+def restore_bottom_screen_brightness(path=None):
+    # Only restore brightness in gaming mode (when gamescope is running).
+    # In desktop mode, the user's brightness changes should not be overridden.
+    if not is_gamescope_running():
+        return
+    brightness = saved_bottom_screen_brightness()
+    if brightness is None:
+        return
+    path = path or secondary_backlight()
+    if read_backlight_brightness(path) == brightness:
+        return
+    try:
+        apply_bottom_screen_brightness(brightness, path)
+    except RuntimeError:
+        # The backlight may disappear temporarily while display sessions switch.
+        pass
+
+
+def abl_version():
+    versions = []
+    for name, partition in ABL_PARTITIONS:
+        result = subprocess.run(
+            ["/usr/bin/python3", ABL_VERSION_TOOL, partition],
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+        version = result.stdout.strip() if result.returncode == 0 else ""
+        versions.append((name, version))
+    if not versions[0][1] and not versions[1][1]:
+        # Not in the catalog: an OpenABL build still says so through its variables.
+        result = subprocess.run(
+            ["/usr/bin/python3", ABL_VERSION_TOOL, "--firmware"],
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+        running = result.stdout.strip() if result.returncode == 0 else ""
+        if running:
+            return running if " " in running else f"{running} (custom build)"
+    if versions[0][1] == versions[1][1]:
+        return versions[0][1] or "Unknown"
+    return ", ".join(f"{name}: {version or 'Unknown'}" for name, version in versions)
+
+
+def action_set_controller_takeover(request):
+    if not sugar1_supported():
+        raise ValueError("Unsupported controller")
+    enabled = request.get("enabled")
+    sugar1_controller.change(enabled, sugar1_controller.selected())
+    return {"enabled": enabled}
+
+
+def action_set_controller_type(request):
+    value = str(request.get("value", ""))
+    if value not in CONTROLLER_TYPES:
+        raise ValueError("invalid controller type")
+    if sugar1_supported():
+        if not sugar1_controller.PROFILE.exists():
+            raise ValueError("Enable controller takeover first")
+        sugar1_controller.change(True, value)
+        return {"value": value}
+    run(["/usr/libexec/armada/controller-type", "set", value])
+    result = subprocess.check_output(["/usr/libexec/armada/controller-type", "get"], text=True, timeout=5).strip()
+    return {"value": result}
+
+
+def action_get_controller_type(request):
+    if sugar1_supported():
+        return {"value": sugar1_controller.selected(), "enabled": sugar1_controller.PROFILE.exists()}
+    result = subprocess.check_output(["/usr/libexec/armada/controller-type", "get"], text=True, timeout=5).strip()
+    return {"value": result}
+
+
+def action_set_ssh_enabled(request):
+    enabled = bool(request.get("enabled"))
+    action = "enable" if enabled else "disable"
+    run(["/usr/bin/systemctl", action, "--now", "sshd"], timeout=30)
+    return {"enabled": ssh_enabled()}
+
+
+def action_get_ssh_enabled(request):
+    return {"enabled": ssh_enabled()}
+
+
+def action_set_mtp_enabled(request):
+    enabled = bool(request.get("enabled"))
+    action = "start" if enabled else "stop"
+    try:
+        run(["/usr/bin/systemctl", action, "armada-mtp.service"], timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        if enabled:
+            try:
+                run(["/usr/bin/systemctl", "stop", "armada-mtp.service"], timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        raise
+    return {"enabled": mtp_enabled()}
+
+
+def action_get_mtp_enabled(request):
+    return {"enabled": mtp_enabled()}
+
+
+def available_sleep_modes():
+    try:
+        advertised = {
+            word.strip("[]")
+            for word in MEM_SLEEP_PATH.read_text(encoding="utf-8", errors="replace").split()
+        }
+    except OSError:
+        advertised = set()
+    return {"fake"} | ({"s2idle"} & advertised)
+
+def action_get_desktop_mode(request):
+    return {"value": get_desktop_mode()}
+
+
+def action_set_desktop_mode(request):
+    value = str(request.get("value", ""))
+    set_desktop_mode(value)
+    return {"value": get_desktop_mode()}
+
+def action_set_sleep_mode(request):
+    value = str(request.get("value", ""))
+    if value not in available_sleep_modes():
+        raise RuntimeError("sleep mode is not supported on this device")
+
+    select_mem_sleep(value)
+    write_sleep_config(value)
+    set_networkmanager_sleep_allowed(value != "fake")
+    return {"value": value}
+
+
+def action_get_swipe_gestures_enabled(request):
+    try:
+        lines = SWIPE_GESTURES_CONFIG.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return {"enabled": True}
+    enabled = True
+    for line in lines:
+        match = re.fullmatch(r"\s*enabled\s*=\s*([01])\s*", line)
+        if match:
+            enabled = match.group(1) == "1"
+    return {"enabled": enabled}
+
+
+def gamescope_control(*args, timeout=2):
+    return subprocess.run(
+        session_user_command(
+            "GAMESCOPE_WAYLAND_DISPLAY=gamescope-primary",
+            "/usr/bin/gamescopectl", *args,
+        ),
+        check=True, capture_output=True, text=True, timeout=timeout,
+    )
+
+
+def gamescope_running():
+    user = os.environ.get("ARMADA_SESSION_USER", "armada")
+    return Path(f"/run/user/{pwd.getpwnam(user).pw_uid}/gamescope-primary").exists()
+
+
+def gamescope_swipe_gestures(enabled):
+    # A valueless convar call resets it; use help to check support instead.
+    for args in (("help",), ("enable_touch_gestures", str(int(enabled)))):
+        result = gamescope_control(*args, timeout=5)
+        if args == ("help",) and not re.search(
+            r"\benable_touch_gestures:", result.stdout + result.stderr,
+        ):
+            raise RuntimeError("Gamescope does not support the swipe gesture setting")
+
+
+def action_set_swipe_gestures_enabled(request):
+    enabled = request.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ValueError("invalid swipe gestures enabled state")
+    previous = action_get_swipe_gestures_enabled({})["enabled"]
+    active = session_systemctl("is-active", "--quiet", GAME_MODE_SERVICE, check=False, timeout=5)
+    if active.returncode == 0:
+        gamescope_swipe_gestures(enabled)
+    try:
+        atomic_write(SWIPE_GESTURES_CONFIG, f"enabled={int(enabled)}\n")
+    except Exception:
+        if active.returncode == 0:
+            gamescope_swipe_gestures(previous)
+        raise
+    return {"enabled": enabled}
+
+
+def action_get_device_env(request):
+    return {"env": device_env()}
+
+
+GYRO_KEYS = ("ARMADA_GYRO", "ARMADA_GYRO_CORRECTION")
+# SSC-axis corrections that reverse the named Steam gyro axes.
+GYRO_ORIENTATIONS = {
+    "default": None,
+    "pitch-roll": "1,0,0;0,-1,0;0,0,-1",
+    "pitch-yaw": "-1,0,0;0,-1,0;0,0,1",
+    "roll-yaw": "-1,0,0;0,1,0;0,0,-1",
+}
+
+
+def gyro_conf():
+    # Must agree with armada-ssc's parsing: the first line for each key wins.
+    try:
+        lines = GYRO_CONFIG.read_bytes().decode("utf-8", "replace").split("\n")
+    except (OSError, UnicodeDecodeError):
+        lines = []
+    values = {}
+    for line in lines:
+        for key in GYRO_KEYS:
+            if line.startswith(f"{key}="):
+                values.setdefault(key, line[len(key) + 1:])
+    return values
+
+
+def action_get_gyro(request):
+    device_id = device_env().get("ARMADA_DEVICE_ID", "")
+    supported = bool(device_id) and (SSC_DATA / device_id).is_dir()
+    if device_id == "onexsugar-sugar1":
+        supported = Path("/dev/fastrpc-adsp").exists() and Path("/etc/armada/sugar1-ssc.tar.xz").is_file()
+    conf = gyro_conf()
+    correction = conf.get("ARMADA_GYRO_CORRECTION") or None
+    orientation = next((k for k, v in GYRO_ORIENTATIONS.items() if v == correction), "custom")
+    return {
+        "supported": supported,
+        "enabled": supported and conf.get("ARMADA_GYRO", "") in ("", "1"),
+        "orientation": orientation,
+    }
+
+
+def write_gyro_conf(**changes):
+    if not action_get_gyro({})["supported"]:
+        raise RuntimeError("this device has no gyro support")
+    try:
+        previous = GYRO_CONFIG.read_bytes().decode("utf-8", "replace")
+    except FileNotFoundError:
+        previous = None
+    values = {**gyro_conf(), **changes}
+    atomic_write(GYRO_CONFIG, "".join(f"{key}={values[key]}\n" for key in GYRO_KEYS if values.get(key) is not None))
+    # InputPlumber reads the gyro settings when it starts.
+    try:
+        run(["/usr/bin/systemctl", "restart", "inputplumber"])
+    except Exception:
+        if previous is None:
+            GYRO_CONFIG.unlink(missing_ok=True)
+        else:
+            atomic_write(GYRO_CONFIG, previous)
+        raise
+    return action_get_gyro({})
+
+
+def action_set_gyro_enabled(request):
+    enabled = request.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ValueError("invalid gyro enabled state")
+    return write_gyro_conf(ARMADA_GYRO=int(enabled))
+
+
+def action_set_gyro_orientation(request):
+    orientation = request.get("orientation")
+    if orientation not in GYRO_ORIENTATIONS:
+        raise ValueError("invalid gyro orientation")
+    return write_gyro_conf(ARMADA_GYRO_CORRECTION=GYRO_ORIENTATIONS[orientation])
+
+
+def action_get_bottom_screen_enabled(request):
+    return {"enabled": bottom_screen_enabled()}
+
+
+def action_get_bottom_screen_brightness(request):
+    env = device_env()
+    brightness = bottom_screen_brightness(env)
+    return {"supported": brightness is not None, "brightness": brightness or 0,
+            "active": bottom_screen_active(env)}
+
+
+def action_set_bottom_screen_brightness(request):
+    brightness = request.get("brightness")
+    if not isinstance(brightness, int) or isinstance(brightness, bool) or not 0 <= brightness <= 100:
+        raise ValueError("invalid bottom-screen brightness")
+
+    applied = apply_bottom_screen_brightness(brightness)
+    atomic_write(BOTTOM_SCREEN_BRIGHTNESS_PATH, f"{applied}\n")
+    return {"brightness": applied}
+
+
+def action_set_bottom_screen_enabled(request):
+    enabled = request.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ValueError("invalid bottom-screen enabled state")
+    if enabled and not bottom_screen_supported():
+        raise RuntimeError("bottom screen is not supported on this device")
+
+    if sugar1_supported():
+        sugar1_screen(enabled)
+        return {"enabled": bottom_screen_enabled()}
+
+    if enabled:
+        session_systemctl("enable", BOTTOM_SCREEN_SERVICE)
+        start_bottom_screen()
+    else:
+        session_systemctl("disable", "--now", BOTTOM_SCREEN_SERVICE)
+
+    return {"enabled": bottom_screen_enabled()}
+
+
+def action_get_fold_hall(request):
+    return fold_hall_state()
+
+
+def action_get_small_screen_state(request):
+    return small_screen_state()
+
+
+def action_set_small_screen_enabled(request):
+    enabled = request.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ValueError("invalid small-screen enabled state")
+
+    if sugar1_supported():
+        sugar1_screen(enabled)
+        return small_screen_state()
+
+    state = small_screen_state()
+    if not state["supported"]:
+        raise RuntimeError("small screen is not supported on this device")
+
+    connector = state["connector"]
+    if drm_output_present(connector):
+        if not set_small_screen_display(connector, enabled):
+            raise RuntimeError("could not update small-screen display")
+
+    set_small_touch_power(enabled)
+    return small_screen_state()
+
+
+def action_get_gamepad_state(request):
+    return gamepad_state()
+
+
+def action_sugar1_hardware(request):
+    if not sugar1_supported():
+        raise ValueError("Not Sugar 1")
+    key = request.get("key", "status")
+    if key not in ("status", "profile", "auto", "limit", "bypass", "haptic", "mirror", "deep"):
+        raise ValueError("Unknown setting")
+    if key != "status":
+        sugar1_hw.execute(key, request.get("value"))
+    return sugar1_hw.execute("status")
+
+
+def action_get_sugar1_status(request):
+    if not sugar1_supported():
+        raise RuntimeError("Sugar 1 controls are not supported on this device")
+    return sugar1_status()
+
+
+def action_set_sugar1_screen(request):
+    if not sugar1_supported():
+        raise RuntimeError("Sugar 1 controls are not supported on this device")
+    enabled = request.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ValueError("invalid screen state")
+    sugar1_screen(enabled)
+    return sugar1_status()
+
+
+def action_get_sugar1_rgb(request):
+    if not sugar1_supported():
+        raise RuntimeError("Sugar 1 controls are not supported on this device")
+    return sugar1_rgb_status()
+
+
+def action_set_sugar1_rgb(request):
+    if not sugar1_supported():
+        raise RuntimeError("Sugar 1 controls are not supported on this device")
+    return sugar1_rgb_apply(request.get("rgb"))
+
+
+def action_set_sugar1_fan(request):
+    if not sugar1_supported():
+        raise RuntimeError("Sugar 1 controls are not supported on this device")
+    curve = request.get("curve")
+    if not isinstance(curve, str):
+        raise ValueError("invalid fan curve")
+    return sugar1_fan(curve)
+
+
+def action_get_display_state(request):
+    return display_state()
+
+
+def action_set_panel_orientation(request):
+    orientation = request.get("orientation")
+    target = request.get("target", "both")
+    if orientation not in PANEL_ORIENTATIONS:
+        raise ValueError("invalid panel orientation")
+    connectors = display_connectors(target=target)
+    if not connectors:
+        raise RuntimeError("panel orientation is not supported on this device")
+    if not set_screen_orientations(connectors, orientation):
+        raise RuntimeError("could not rotate display")
+    return {
+        "orientation": orientation,
+        "target": target,
+        "connectors": connectors,
+    }
+
+
+def action_set_screen_mode(request):
+    mode = request.get("mode")
+    if mode not in DISPLAY_MODES:
+        raise ValueError("invalid display mode")
+    env = device_env()
+    primary = env.get("ARMADA_PRIMARY_CONNECTOR", "")
+    secondary = env.get("ARMADA_SECONDARY_CONNECTOR", "")
+    if not primary or not secondary or not drm_output_present(secondary):
+        raise RuntimeError("dual-screen layout is not supported on this device")
+
+    if mode == "single":
+        if not set_screen_orientations([primary], "left"):
+            raise RuntimeError("could not rotate primary display")
+        if not set_small_screen_display(secondary, False):
+            raise RuntimeError("could not disable small-screen display")
+        set_small_touch_power(False)
+    else:
+        if not set_small_screen_display(secondary, True):
+            raise RuntimeError("could not enable small-screen display")
+        set_small_touch_power(True)
+        if not set_screen_orientations([primary, secondary], "right"):
+            raise RuntimeError("could not rotate dual displays")
+        if not setup_dual_screen():
+            raise RuntimeError("could not apply dual-screen layout")
+
+    atomic_write(DISPLAY_MODE_PATH, f"{mode}\n")
+    return display_state()
+
+
+def action_get_audio_channels(request):
+    return audio_channel_state()
+
+
+def action_set_audio_channel_swap(request):
+    swapped = request.get("swapped")
+    if not isinstance(swapped, bool):
+        raise ValueError("invalid audio channel swap state")
+    card = sugar1_alsa_card()
+    if not card or read_audio_channel_swap(card) is None:
+        raise RuntimeError("audio channel swap is not supported on this device")
+    if not apply_audio_channel_swap(card, swapped):
+        raise RuntimeError("could not update audio channel swap")
+    atomic_write(AUDIO_CHANNEL_SWAP_PATH, f"{int(swapped)}\n")
+    return audio_channel_state()
+
+
+def action_set_companion_locked(request):
+    locked = request.get("locked")
+    if not isinstance(locked, bool):
+        raise ValueError("invalid companion locked state")
+    # gamescope sleeps the bottom screen and drops its touch while this is set.
+    subprocess.run(
+        session_user_command(
+            "DISPLAY=:0", "/usr/bin/xprop", "-root",
+            "-f", "GAMESCOPE_COMPANION_LOCKED", "32c",
+            "-set", "GAMESCOPE_COMPANION_LOCKED", str(int(locked)),
+        ),
+        check=True, capture_output=True, timeout=5,
+    )
+    return {"locked": locked}
+
+
+def action_get_abl_version(request):
+    return {"version": abl_version()}
+
+
+def rgb_supported():
+    try:
+        result = subprocess.run(
+            [RGB_TOOL, "supported"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def run_rgb(command):
+    environment = os.environ.copy()
+    try:
+        environment.update(device_env())
+    except (OSError, subprocess.SubprocessError):
+        pass
+    output = subprocess.check_output(
+        [RGB_TOOL, *command], text=True, timeout=5, env=environment
+    )
+    config = json.loads(output)
+    if not isinstance(config, dict):
+        raise RuntimeError("invalid armada-rgb response")
+    return config
+
+
+def action_get_rgb(request):
+    if not rgb_supported():
+        return None
+    return run_rgb(["get"])
+
+
+def action_set_rgb(request):
+    if not rgb_supported():
+        raise RuntimeError("RGB lighting is not supported on this device")
+
+    enabled = request.get("enabled")
+    if not isinstance(enabled, bool):
+        raise ValueError("invalid RGB enabled state")
+    # Keep the legacy off payload working while callers migrate to the full
+    # RGB settings payload.
+    if not enabled and not any(
+        key in request
+        for key in ("linkBrightness", "color", "saturation", "maxBrightness", "brightness")
+    ):
+        return run_rgb(["off"])
+    link_brightness = request.get("linkBrightness")
+    color = request.get("color")
+    saturation = request.get("saturation")
+    brightness = request.get("brightness")
+    max_brightness = request.get("maxBrightness")
+    if link_brightness is not None and not isinstance(link_brightness, bool):
+        raise ValueError("invalid RGB screen-link state")
+    if max_brightness is not None:
+        valid_max_brightness = (
+            isinstance(max_brightness, int)
+            and not isinstance(max_brightness, bool)
+            and 0 <= max_brightness <= 100
+        )
+        if not valid_max_brightness:
+            raise ValueError("invalid RGB maximum brightness")
+    valid_color = (
+        isinstance(color, str)
+        and len(color) == 6
+        and all(character in "0123456789abcdefABCDEF" for character in color)
+    )
+    if not valid_color:
+        raise ValueError("invalid RGB color")
+    if saturation is not None:
+        valid_saturation = (
+            isinstance(saturation, int)
+            and not isinstance(saturation, bool)
+            and 0 <= saturation <= 100
+        )
+        if not valid_saturation:
+            raise ValueError("invalid RGB saturation")
+    valid_brightness = (
+        isinstance(brightness, int)
+        and not isinstance(brightness, bool)
+        and 0 <= brightness <= 100
+    )
+    if not valid_brightness:
+        raise ValueError("invalid RGB brightness")
+
+    command = [
+        "set",
+        "--enabled",
+        str(enabled).lower(),
+    ]
+    if link_brightness is not None:
+        command.extend(["--link-brightness", str(link_brightness).lower()])
+    if max_brightness is not None:
+        command.extend(["--max-brightness", str(max_brightness)])
+    command.extend(["--color", color])
+    if saturation is not None:
+        command.extend(["--saturation", str(saturation)])
+    command.extend(["--brightness", str(brightness)])
+    return run_rgb(command)
+
+
+def action_inputplumber_intercept(request):
+    mode = str(request.get("mode", ""))
+    if mode not in INTERCEPT_MODES:
+        raise ValueError("invalid intercept mode")
+    run(["/usr/libexec/armada/inputplumber-intercept", mode], timeout=5)
+    return {"ok": True}
+
+
+def unit_active(unit):
+    return subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet", unit], check=False, timeout=2).returncode == 0
+
+
+def action_reload_input_ranges(_request):
+    # InputPlumber reads evdev ranges only when it opens the controller.
+    if unit_active("inputplumber.service"):
+        run(["/usr/bin/systemctl", "restart", "inputplumber.service"], timeout=10)
+        # Joins the start job the restart queued, so this returns once the controller type is applied.
+        run(["/usr/bin/systemctl", "start", "armada-controller-type.service"], timeout=15)
+    return {"ok": True}
+
+
+def action_write_config(request):
+    name = str(request.get("name", ""))
+    text = request.get("text")
+    if name not in CONFIG_PATHS or not isinstance(text, str):
+        raise ValueError("invalid config write")
+    if len(text.encode("utf-8")) > MAX_REQUEST:
+        raise ValueError("config payload too large")
+    if name == "calibration":
+        params = json.loads(text)
+        if not isinstance(params, dict):
+            raise ValueError("calibration config must be an object")
+        backend = params.get("backend", "rsinput")
+        parameters = CALIBRATION_BACKENDS.get(backend)
+        if parameters is None:
+            raise ValueError("invalid calibration backend")
+        if not parameters.exists():
+            raise RuntimeError("controller calibration is not supported on this device")
+        for param in CALIBRATION_PARAMS:
+            if param in params:
+                (parameters / param).write_text(str(int(params[param])), encoding="utf-8")
+        (parameters / "update_params").write_text("1", encoding="utf-8")
+    atomic_write(CONFIG_PATHS[name], text)
+    if name == "power":
+        run(["/usr/bin/armada-power", "reload"], timeout=15)
+    if name == "tweaks":
+        PERF.refresh(keep_override=True)
+    return {"ok": True}
+
+
+class PerfManager:
+    """Owns the perf state file: global defaults, the per-game override,
+    and the pidfd that restores defaults on game exit."""
+
+    def __init__(self, selector):
+        self.selector = selector
+        self.pidfd = None
+        self.pidfd_gen = 0
+        self.env = armada_perf.device_env()
+        self.auto_hdr = armada_auto_hdr.AutoHdrController(self.env, gamescope_control)
+        state = armada_perf.read_state()
+        override = state.get("override")
+        if self.auto_hdr.supported and (
+            state.get("autoHdr") is True
+            or isinstance(override, dict) and override.get("autoHdr") is True
+        ):
+            # Retry pending cleanup even if the old game override is gone.
+            self.auto_hdr.active = None
+        if (isinstance(override, dict) and self.pid_alive(override.get("pid"))
+                and self.arm_pidfd(override["pid"])):
+            self.refresh(keep_override=True)
+        else:
+            self.refresh()
+        self.retry_auto_hdr()
+
+    def pid_alive(self, pid):
+        return isinstance(pid, int) and os.path.isdir(f"/proc/{pid}")
+
+    def gamescope_layer(self, settings):
+        clean = armada_perf.sanitize_perf(settings, self.env)
+        layer = {}
+        for key in ("gamescopeNice", "gamescopeCores", "scheduler"):
+            if key in clean:
+                layer[key] = clean[key]
+        if clean.get("scheduler") == "cosmos":
+            layer["schedulerDomain"] = clean.get("cores")
+        return layer
+
+    def refresh(self, keep_override=False):
+        # recomputed from game-tweaks.json; powerd applies on its next tick
+        tweaks = armada_game_tweaks.load()
+        state = {"global": self.gamescope_layer(tweaks.get("global") or {})}
+        if keep_override:
+            old = armada_perf.read_state().get("override")
+            if isinstance(old, dict) and self.pid_alive(old.get("pid")):
+                merged = armada_game_tweaks.merged_settings(tweaks, old.get("appid"))
+                override = self.gamescope_layer(merged)
+                override.update({"appid": old.get("appid"), "pid": old["pid"]})
+                if self.auto_hdr_requested(merged):
+                    override["autoHdr"] = True
+                state["override"] = override
+        if self.auto_hdr.active is not False:
+            state["autoHdr"] = True
+        armada_perf.write_state(state)
+
+    def auto_hdr_requested(self, settings):
+        return self.auto_hdr.supported and armada_game_tweaks.hdr_mode(settings) == "auto"
+
+    def retry_auto_hdr(self):
+        if not self.auto_hdr.supported:
+            return
+        override = armada_perf.read_state().get("override")
+        enabled = (self.pidfd is not None and isinstance(override, dict)
+                   and override.get("autoHdr") is True)
+        previous = self.auto_hdr.active
+        if enabled == previous:
+            return
+        if gamescope_running():
+            self.auto_hdr.apply(enabled)
+        else:
+            # Gamescope always starts with Auto HDR off.
+            self.auto_hdr.active = False
+        if self.auto_hdr.active != previous:
+            self.refresh(keep_override=True)
+
+    def arm_pidfd(self, pid):
+        self.disarm_pidfd()
+        try:
+            self.pidfd = os.pidfd_open(pid, 0)
+        except OSError:
+            return False
+        # generation-stamped: a stale event from the same select() batch must
+        # not clear a later session (fd numbers get reused)
+        self.pidfd_gen += 1
+        generation = self.pidfd_gen
+        self.selector.register(
+            self.pidfd, selectors.EVENT_READ,
+            lambda: self.game_exited(generation))
+        return True
+
+    def disarm_pidfd(self):
+        if self.pidfd is None:
+            return
+        try:
+            self.selector.unregister(self.pidfd)
+        except (KeyError, ValueError):
+            pass
+        try:
+            os.close(self.pidfd)
+        except OSError:
+            pass
+        self.pidfd = None
+
+    def game_exited(self, generation=None):
+        if generation is not None and generation != self.pidfd_gen:
+            return
+        if self.auto_hdr.active is not False:
+            self.auto_hdr.clear()
+        self.disarm_pidfd()
+        self.refresh()
+
+    def steam_session_pid(self, pid, appid):
+        # Steam's reaper (a subreaper tagged SteamLaunch AppId=N) outlives
+        # launcher pid swaps: orphaned game processes reparent to it. The
+        # OUTERMOST tagged ancestor is the session lifetime - inner tagged
+        # wrappers can exit before it.
+        current, match = pid, None
+        for _ in range(32):
+            try:
+                with open(f"/proc/{current}/cmdline", "rb") as f:
+                    argv = f.read().split(b"\0")
+                with open(f"/proc/{current}/stat", encoding="utf-8", errors="replace") as f:
+                    stat = f.read()
+            except OSError:
+                break
+            if b"SteamLaunch" in argv and (
+                    not appid or f"AppId={appid}".encode() in argv):
+                match = current
+            try:
+                ppid = int(stat.rsplit(")", 1)[1].split()[1])
+            except (IndexError, ValueError):
+                break
+            if ppid <= 1:
+                break
+            current = ppid
+        return match if match is not None else pid
+
+    def game_launched(self, appid, pid):
+        tweaks = armada_game_tweaks.load()
+        merged = armada_game_tweaks.merged_settings(tweaks, appid)
+        clean = armada_perf.sanitize_perf(merged, self.env)
+        nice = clean.get("nice", 0)
+        if nice < 0:
+            # pre-exec so the whole tree inherits the boost
+            try:
+                os.setpriority(os.PRIO_PROCESS, pid, nice)
+            except OSError:
+                pass
+        # track every launch: re-apply needs the pid, and a new launch must
+        # displace a stale override
+        session_pid = self.steam_session_pid(pid, appid)
+        override = self.gamescope_layer(merged)
+        override.update({"appid": appid, "pid": session_pid})
+        state = armada_perf.read_state()
+        if self.arm_pidfd(session_pid):
+            if self.auto_hdr_requested(merged):
+                override["autoHdr"] = True
+            state["override"] = override
+            if self.auto_hdr.active is not False:
+                state["autoHdr"] = True
+            armada_perf.write_state(state)
+        else:
+            old = state.get("override")
+            if (self.auto_hdr.active is not False
+                    or isinstance(old, dict) and old.get("autoHdr") is True):
+                self.auto_hdr.clear()
+                self.refresh()
+        return {"applied": True}
+
+    def reapply(self):
+        # mask + nice are live; env/topology are exec-time only
+        state = armada_perf.read_state()
+        override = state.get("override")
+        if not isinstance(override, dict) or not self.pid_alive(override.get("pid")):
+            raise RuntimeError("no running game to re-apply")
+        tweaks = armada_game_tweaks.load()
+        clean = armada_perf.sanitize_perf(
+            armada_game_tweaks.merged_settings(tweaks, override.get("appid")), self.env)
+        cores = clean.get("cores")
+        if clean.get("scheduler") == "cosmos":
+            cores = None  # composition: cosmos gets the domain, no hard mask
+        nice = clean.get("nice", 0)
+        pids = [override["pid"]] + armada_perf.descendant_pids(override["pid"])
+        for pid in pids:
+            for tid in armada_perf.process_tids(pid):
+                try:
+                    os.setpriority(os.PRIO_PROCESS, tid, nice)
+                    if cores:
+                        os.sched_setaffinity(tid, cores)
+                    else:
+                        os.sched_setaffinity(tid, armada_perf.online_cpus())
+                except OSError:
+                    continue
+        self.refresh(keep_override=True)
+        return {"pids": len(pids)}
+
+
+def action_reapply_perf(request):
+    return PERF.reapply()
+
+
+def action_restart_game_mode(request):
+    run(["/usr/bin/systemctl", "--no-block", "restart", "sddm.service"])
+    return {"ok": True}
+
+
+ACTIONS = {
+    "get_swipe_gestures_enabled": action_get_swipe_gestures_enabled,
+    "set_swipe_gestures_enabled": action_set_swipe_gestures_enabled,
+    "get_gyro": action_get_gyro,
+    "set_gyro_enabled": action_set_gyro_enabled,
+    "set_gyro_orientation": action_set_gyro_orientation,
+    "set_controller_takeover": action_set_controller_takeover,
+    "set_controller_type": action_set_controller_type,
+    "get_controller_type": action_get_controller_type,
+    "get_device_env": action_get_device_env,
+    "get_bottom_screen_enabled": action_get_bottom_screen_enabled,
+    "get_bottom_screen_brightness": action_get_bottom_screen_brightness,
+    "get_fold_hall": action_get_fold_hall,
+    "get_small_screen_state": action_get_small_screen_state,
+    "get_gamepad_state": action_get_gamepad_state,
+    "sugar1_hardware": action_sugar1_hardware,
+    "get_sugar1_status": action_get_sugar1_status,
+    "set_sugar1_screen": action_set_sugar1_screen,
+    "get_sugar1_rgb": action_get_sugar1_rgb,
+    "set_sugar1_rgb": action_set_sugar1_rgb,
+    "set_sugar1_fan": action_set_sugar1_fan,
+    "get_display_state": action_get_display_state,
+    "get_audio_channels": action_get_audio_channels,
+    "get_abl_version": action_get_abl_version,
+    "get_rgb": action_get_rgb,
+    "set_rgb": action_set_rgb,
+    "get_ssh_enabled": action_get_ssh_enabled,
+    "get_mtp_enabled": action_get_mtp_enabled,
+    "inputplumber_intercept": action_inputplumber_intercept,
+    "set_ssh_enabled": action_set_ssh_enabled,
+    "set_mtp_enabled": action_set_mtp_enabled,
+    "set_bottom_screen_enabled": action_set_bottom_screen_enabled,
+    "set_bottom_screen_brightness": action_set_bottom_screen_brightness,
+    "set_small_screen_enabled": action_set_small_screen_enabled,
+    "set_panel_orientation": action_set_panel_orientation,
+    "set_screen_mode": action_set_screen_mode,
+    "set_audio_channel_swap": action_set_audio_channel_swap,
+    "set_companion_locked": action_set_companion_locked,
+    "get_desktop_mode": action_get_desktop_mode,
+    "set_desktop_mode": action_set_desktop_mode,
+    "set_sleep_mode": action_set_sleep_mode,
+    "write_config": action_write_config,
+    "reapply_perf": action_reapply_perf,
+    "reload_input_ranges": action_reload_input_ranges,
+    "restart_game_mode": action_restart_game_mode,
+}
+
+
+def handle_session(request, conn):
+    # pid comes from SO_PEERCRED, never the payload: pre-exec the caller IS
+    # the game process (exec preserves the pid)
+    pid, uid, _gid = struct.unpack(
+        "3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+    if uid == 0:
+        raise ValueError("session socket is for the session user")
+    action = request.get("action")
+    if action == "sugar1_pad_event":
+        event = tuple(request.get("event", []))
+        if event not in ((1, 316, 0), (1, 316, 1), (1, 167, 0), (1, 167, 1),
+                         (21, 96, 0), (21, 96, 65535)):
+            raise ValueError("Invalid pad event")
+        for node in Path("/sys/class/input").glob("event*"):
+            dev = node / "device"
+            try:
+                if (dev / "phys").read_text().strip() != "usb-0001:01:00.0-1/input0":
+                    continue
+                if (dev / "name").read_text().strip() != "Microsoft X-Box 360 pad":
+                    continue
+                with open("/dev/input/" + node.name, "wb", buffering=0) as out:
+                    out.write(struct.pack("@llHHi", 0, 0, *event) + bytes(struct.calcsize("@llHHi")))
+                return {}
+            except FileNotFoundError:
+                continue
+        raise ValueError("Internal gamepad unavailable")
+    if action == "game_launched":
+        appid = str(request.get("appid", "")) or None
+        if appid is not None and not appid.isdigit():
+            raise ValueError("invalid appid")
+        return PERF.game_launched(appid, pid)
+    if action == "reapply_perf":
+        return PERF.reapply()
+    raise ValueError("unknown action")
+
+
+def serve_client(conn, handler):
+    # absolute deadline re-derived per recv: a drip-feeding client must not
+    # hold the event loop (and pidfd restores) past CLIENT_TIMEOUT
+    with conn:
+        deadline = time.monotonic() + CLIENT_TIMEOUT
+        try:
+            data = b""
+            while b"\n" not in data:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ValueError("request timeout")
+                conn.settimeout(remaining)
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+                if len(data) > MAX_REQUEST:
+                    raise ValueError("request too large")
+            request = json.loads(data.split(b"\n", 1)[0].decode("utf-8"))
+            response = {"ok": True, "result": handler(request, conn)}
+        except Exception as exc:
+            response = {"ok": False, "error": str(exc)}
+        try:
+            conn.settimeout(max(0.5, deadline - time.monotonic()))
+            conn.sendall((json.dumps(response, separators=(",", ":")) + "\n").encode("utf-8"))
+        except OSError:
+            pass
+
+
+def bind_socket(path, mode, group=None):
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.bind(str(path))
+    if group is not None:
+        try:
+            os.chown(path, 0, grp.getgrnam(group).gr_gid)
+        except (KeyError, OSError):
+            pass
+    os.chmod(path, mode)
+    sock.listen(8)
+    return sock
+
+
+def main():
+    global PERF
+    SOCKET.parent.mkdir(parents=True, exist_ok=True)
+    selector = selectors.DefaultSelector()
+    PERF = PerfManager(selector)
+    bottom_screen_backlight = secondary_backlight()
+    restore_bottom_screen_brightness(bottom_screen_backlight)
+    # Root-only socket; config rendering still belongs to the plugin client.
+    control = bind_socket(SOCKET, 0o600)
+    session = bind_socket(SESSION_SOCKET, 0o660, group="armada")
+
+    def accept_control():
+        conn, _ = control.accept()
+        serve_client(conn, lambda request, _conn: handle(request))
+
+    def accept_session():
+        conn, _ = session.accept()
+        serve_client(conn, handle_session)
+
+    selector.register(control, selectors.EVENT_READ, accept_control)
+    selector.register(session, selectors.EVENT_READ, accept_session)
+    while True:
+        for key, _events in selector.select(BOTTOM_SCREEN_BRIGHTNESS_RESTORE_INTERVAL):
+            key.data()
+        PERF.retry_auto_hdr()
+        restore_bottom_screen_brightness(bottom_screen_backlight)
+
+
+def handle(request):
+    action = ACTIONS.get(request.get("action"))
+    if action is None:
+        raise ValueError("unknown action")
+    return action(request)
+
+
+if __name__ == "__main__":
+    main()

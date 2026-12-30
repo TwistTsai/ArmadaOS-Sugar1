@@ -1,0 +1,15 @@
+set -e
+umask 022
+src=/usr/lib/sugar1
+run=/run/sugar1
+for name in gamescope screen; do
+unit=/run/systemd/user/armada-bottom-$name.service.d
+mkdir -p "$run" "$unit"
+printf '[Unit]\nConditionPathExists=/run/sugar1/enable-secondary\n' > "$unit/sugar1-secondary.conf"
+done
+for f in client steam armada.conf; do
+    cat "$src/$f" > "$run/$f"
+done
+mount --bind "$run/armada.conf" /sysroot/etc/sddm.conf.d/armada.conf
+mount --bind "$run/steam" /sysroot/etc/gamescope-session-plus/sessions.d/steam
+echo 'Sugar1 0.1.1 primary session configured'

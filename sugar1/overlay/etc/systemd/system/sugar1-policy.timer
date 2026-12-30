@@ -1,0 +1,8 @@
+[Unit]
+Description=Check active Sugar 1 power policies
+[Timer]
+OnBootSec=20s
+OnCalendar=*-*-* *:*:00/15
+AccuracySec=1s
+[Install]
+WantedBy=timers.target

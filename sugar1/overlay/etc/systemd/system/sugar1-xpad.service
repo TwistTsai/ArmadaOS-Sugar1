@@ -1,0 +1,11 @@
+[Unit]
+Description=Sugar 1 internal Xbox face layout and Share
+Before=display-manager.service
+ConditionPathExists=/etc/armada/sugar1-xpad
+ConditionPathExists=/etc/armada/sugar1-xpad.ko
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /etc/armada/sugar1-xpad
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target

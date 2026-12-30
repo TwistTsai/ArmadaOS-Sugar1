@@ -1,9 +1,0 @@
-set -eu
-target=/usr/libexec/os-session-select
-if [[ -f $target && ! -x $target ]]; then
-    mkdir -p /run/sugar1-desktop
-    install -m755 "$target" /run/sugar1-desktop/os-session-select
-    mount --bind /run/sugar1-desktop/os-session-select "$target"
-fi
-test -x "$target"
-echo 'Sugar1 R5e session hook executable'

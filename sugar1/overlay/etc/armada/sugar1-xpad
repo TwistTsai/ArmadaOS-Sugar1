@@ -1,0 +1,6 @@
+set -eu
+test "$(tr -d '\0' </sys/firmware/devicetree/base/model)" = 'ONEXSUGAR Sugar 1' || exit 0
+test -f /etc/armada/sugar1-xpad.ko || exit 0
+modprobe ff-memless
+if test -d /sys/module/xpad; then rmmod xpad; fi
+insmod /etc/armada/sugar1-xpad.ko || { modprobe xpad; exit 1; }

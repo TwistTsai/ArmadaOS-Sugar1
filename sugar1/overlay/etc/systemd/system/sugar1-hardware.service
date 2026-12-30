@@ -1,0 +1,11 @@
+[Unit]
+Description=Sugar 1 hardware preferences
+After=armada-powerd.service
+Before=armada-control.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 /etc/armada/sugar1_hw.py boot
+ExecStop=/usr/bin/python3 /etc/armada/sugar1_hw.py stop
+[Install]
+WantedBy=multi-user.target

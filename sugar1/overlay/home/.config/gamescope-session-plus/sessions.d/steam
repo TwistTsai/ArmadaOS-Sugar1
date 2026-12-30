@@ -1,0 +1,14 @@
+# Sugar 1. Let the main Gamescope broker DSI-1 without launching a client.
+if [[ ${ARMADA_DEVICE_ID:-} == onexsugar-sugar1 && -n ${XDG_RUNTIME_DIR:-} ]]; then
+    # Gamescope performs substring matching. Its session script splits arguments at spaces.
+    touch "$XDG_RUNTIME_DIR/sugar1-reserve"
+    for sugar_wait in {1..30}; do
+        if grep -qsx connected /sys/class/drm/card*-DSI-1/status; then
+            ARMADA_SECONDARY_CONNECTOR=DSI-1
+            ARMADA_SECONDARY_TOUCHSCREEN=CST3640
+            echo 'Sugar1 0.1.1 reserving DSI-1'
+            break
+        fi
+        sleep .1
+    done
+fi

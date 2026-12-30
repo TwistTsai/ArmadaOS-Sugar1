@@ -1,0 +1,11 @@
+[Unit]
+Description=Sugar 1 standby measurements and charging restore
+Before=sleep.target
+StopWhenUnneeded=yes
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/python3 /etc/armada/sugar1_hw.py pre
+ExecStop=/usr/bin/python3 /etc/armada/sugar1_hw.py post
+[Install]
+WantedBy=sleep.target

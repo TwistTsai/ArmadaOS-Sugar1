@@ -1,5 +1,0 @@
-set -eu
-test "$(uname -r)" = 7.2.6
-modprobe ff-memless
-if test -d /sys/module/xpad; then rmmod xpad; fi
-insmod /etc/armada/sugar1-xpad.ko || { modprobe xpad; exit 1; }

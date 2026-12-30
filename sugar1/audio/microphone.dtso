@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+/plugin/;
+
+&{/soc@0/rsc@17a00000/regulators-0} {
+	micbias: ldo10 {
+		regulator-name = "vreg_l10b_mic";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-initial-mode = <3>; // RPMH_REGULATOR_MODE_HPM
+	};
+};
+
+&{/} {
+	sugar_mic: digital-mic {
+		compatible = "dmic-codec";
+		#sound-dai-cells = <0>;
+		vref-supply = <&micbias>;
+		wakeup-delay-ms = <30>;
+	};
+};
+
+&{/soc@0/codec@6d44000} {
+	qcom,dmic-sample-rate = <2400000>;
+};
+
+&{/sound} {
+	aux-devs = <&sugar_mic>;
+	audio-routing = "DMIC0 Pin", "DMIC AIF",
+			"DMIC1 Pin", "DMIC AIF";
+};

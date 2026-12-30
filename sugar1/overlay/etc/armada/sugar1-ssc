@@ -1,0 +1,134 @@
+import os
+import select
+import re
+import subprocess
+import sys
+import tarfile
+import time
+from pathlib import Path
+
+base = Path('/run/armada')
+root = base / 'ssc'
+persist = '/dev/disk/by-partlabel/persist'
+node = '/dev/fastrpc-adsp'
+profile = Path('/etc/inputplumber/devices.d/00-sugar1.yaml')
+
+
+def registry(query):
+    return subprocess.check_output(['debugfs', '-R', query, persist], timeout=6)
+
+
+def prepare():
+    sensors = root / 'sensors'
+    sensors.mkdir(parents=True, exist_ok=True)
+    with tarfile.open('/etc/armada/sugar1-ssc.tar.xz') as archive:
+        archive.extractall(sensors, filter='data')
+    (sensors / 'sns_reg_config').replace(sensors / 'sns_reg.conf')
+    for _ in range(60):
+        if Path(persist).exists() and Path(node).exists():
+            break
+        time.sleep(.25)
+    version = registry('cat /sensors/registry/sns_reg_version')
+    if version.strip() != b'version=1':
+        raise RuntimeError('Unexpected SSC registry version')
+    (sensors / 'sns_reg_version').write_bytes(version)
+    parsed = registry('cat /sensors/registry/parsed_file_list.csv')
+    if parsed:
+        (sensors / 'parsed_file_list.csv').write_bytes(parsed)
+    target = sensors / 'registry'
+    target.mkdir(exist_ok=True)
+    names = registry('ls -p /sensors/registry/registry').decode().splitlines()
+    commands = []
+    for line in names:
+        fields = line.split('/')
+        if len(fields) < 7 or not fields[2].startswith('100'):
+            continue
+        name = fields[5]
+        if re.fullmatch(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]*',name) and 0 < int(fields[6]) <= 65536:
+            commands.append(f'dump /sensors/registry/registry/{name} {target}/{name}')
+    subprocess.run(['debugfs','-f','-',persist], input='\n'.join(commands)+'\n',
+                   text=True, stdout=subprocess.DEVNULL, check=True, timeout=8)
+    for kind in ('gyro','accel'):
+        if not any(target.glob(f'*.{kind}.config')):
+            raise RuntimeError('Missing SSC calibration: '+kind)
+    (root/'ready').touch()
+    print(f'Sugar 1 SSC: {len(commands)} registry records',flush=True)
+
+
+hall = Path('/sys/bus/platform/devices/gamepad_upgrade/gamepad_status')
+event = Path('/dev/input/by-path/platform-gamepad_upgrade-event')
+env = base / 'gyro.env'
+
+
+def side():
+    try:
+        return hall.read_text().strip()
+    except OSError:
+        return ''
+
+
+def correction_for(value, layout):
+    # The Hall switch rotates the screen 180 degrees about SSC Z.
+    # Rotate the user-corrected SSC axes before applying the mount matrix.
+    identity = '1,0,0;0,1,0;0,0,1'
+    if not re.fullmatch(r'[-0-9.,; ]+', value):
+        value = ''
+    if layout != '0':
+        return value
+    try:
+        rows = [[float(x) for x in row.split(',')] for row in (value or identity).split(';')]
+        if len(rows) != 3 or any(len(row) != 3 for row in rows):
+            raise ValueError
+    except ValueError:
+        return '-1,0,0;0,-1,0;0,0,1'
+    return ';'.join(','.join(format(sign*x, '.15f').rstrip('0').rstrip('.') if x else '0'
+                             for x in row) for sign,row in zip((-1,-1,1),rows))
+
+
+def watch():
+    # Read only the dedicated Hall input. Recheck after wake even if the
+    # kernel suppressed a Hall edge while suspended.
+    with event.open('rb', buffering=0) as stream:
+        while True:
+            if select.select([stream], [], [], 4)[0]:
+                if not stream.read(4096):
+                    raise RuntimeError('Hall input disconnected')
+            layout = side()
+            if layout not in ('0','1') or not env.exists():
+                continue
+            if f'SUGAR1_IMU_SIDE={layout}' in env.read_text().splitlines():
+                continue
+            if (base/'sugar1-hw/asleep').exists():
+                continue
+            time.sleep(.45)
+            if side() != layout or not profile.exists():
+                continue
+            if not any(t in profile.read_text() for t in ('"deck-uhid"', '"ds5"')):
+                continue
+            settings = env.read_text().splitlines()
+            if 'INPUTPLUMBER_FASTRPC=1' in settings and f'SUGAR1_IMU_SIDE={layout}' not in settings:
+                print('Applying Sugar 1 IMU layout', layout, flush=True)
+                subprocess.run(['systemctl','--no-block','try-restart','inputplumber.service'], check=True)
+                return
+
+
+def environment():
+    conf = Path('/etc/armada/gyro.conf')
+    values = dict(line.split('=',1) for line in conf.read_text().splitlines() if '=' in line) if conf.exists() else {}
+    enabled = profile.exists() and values.get('ARMADA_GYRO','1')=='1' and (root/'ready').is_file()
+    text = f'INPUTPLUMBER_FASTRPC={int(enabled)}\n'
+    layout = side() or '1'
+    text += f'SUGAR1_IMU_SIDE={layout}\n'
+    correction = correction_for(values.get('ARMADA_GYRO_CORRECTION',''), layout)
+    if re.fullmatch(r'[-0-9.,; ]+',correction):
+        text += f'INPUTPLUMBER_SSC_MOUNT_CORRECTION="{correction}"\n'
+    env.write_text(text)
+
+
+base.mkdir(exist_ok=True)
+if sys.argv[1:] == ['env']:
+    environment()
+elif sys.argv[1:] == ['watch']:
+    watch()
+else:
+    prepare()

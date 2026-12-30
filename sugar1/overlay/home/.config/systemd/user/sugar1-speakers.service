@@ -1,0 +1,17 @@
+[Unit]
+Description=Sugar 1 internal speaker routing
+After=pipewire.service
+PartOf=pipewire.service
+Wants=sugar1-speaker-orientation.service
+ConditionPathExists=/sys/bus/platform/devices/gamepad_upgrade/gamepad_status
+
+[Service]
+# Wait for WirePlumber to publish the physical target before pinning the filter.
+ExecStartPre=/bin/sh -c 'until pw-dump alsa_output.platform-sound.HiFi__Speaker__sink | grep -q node.name; do sleep 0.5; done'
+TimeoutStartSec=20
+ExecStart=/usr/bin/pipewire -c /etc/pipewire/sugar1-speakers.conf
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=pipewire.service

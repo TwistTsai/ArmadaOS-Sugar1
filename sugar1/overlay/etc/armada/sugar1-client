@@ -1,0 +1,5 @@
+echo "Sugar1 0.1.1 Gamescope ready display=$DISPLAY wayland=$GAMESCOPE_WAYLAND_DISPLAY"
+"$@"
+rc=$?
+echo "Sugar1 0.1.1 Steam exit=$rc after ${SECONDS}s"
+exit "$rc"

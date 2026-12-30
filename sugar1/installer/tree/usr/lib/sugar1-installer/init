@@ -1,0 +1,16 @@
+set -eu
+umask 022
+base=/run/sugar1-installer
+u=/run/systemd/system
+mkdir -p "$base" "$u/armada-session-default.service.d" "$u/armada-bootimg-sync.service.d"
+for file in desktop start install.py layout.json payload.json; do
+    cat "/usr/lib/sugar1-installer/$file" > "$base/$file"
+done
+ln -sf /dev/null "$u/armada-bootimg-sync.service.d/openabl-updater.conf"
+ln -sf /dev/null "$u/armada-installer-visibility.service"
+cat > "$u/armada-session-default.service.d/99-sugar1-installer.conf" <<'UNIT'
+[Unit]
+RequiresMountsFor=/var/home/armada
+[Service]
+ExecStartPost=/usr/bin/bash /run/sugar1-installer/desktop
+UNIT

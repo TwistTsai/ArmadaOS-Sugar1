@@ -1,0 +1,10 @@
+[Unit]
+Description=Sugar 1 power and charging policy
+After=sugar1-hardware.service
+ConditionPathExists=|/var/lib/armada/sugar1-hw/auto
+ConditionPathExists=|/run/armada/sugar1-hw/restore-current
+ConditionPathExists=|/run/armada/sugar1-hw/managed
+ConditionPathExists=|/run/armada/sugar1-hw/sleep-group
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /etc/armada/sugar1_hw.py tick

@@ -1,0 +1,26 @@
+version: 1
+kind: CompositeDevice
+name: Sugar 1 Internal Gamepad
+matches: []
+maximum_sources: 2
+source_devices:
+  - group: gamepad
+    evdev:
+      name: Microsoft X-Box 360 pad
+      vendor_id: "045e"
+      product_id: "028e"
+      phys_path: "usb-0001:01:00.0-1/input0"
+      handler: event*
+  - group: imu
+    fastrpc:
+      name: fastrpc-adsp
+    config:
+      imu:
+        mount_matrix:
+          x: [0, -1, 0]
+          y: [0, 0, 1]
+          z: [-1, 0, 0]
+        gyro_auto_calibration: true
+options:
+  auto_manage: true
+target_devices: @TARGETS@
