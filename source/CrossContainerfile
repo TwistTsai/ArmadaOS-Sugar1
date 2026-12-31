@@ -1,5 +1,8 @@
-FROM docker.io/library/debian:sid-slim
-RUN apt-get -o Acquire::Retries=4 update && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=4 install -y --no-install-recommends \
-    build-essential gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross bc bison flex libssl-dev libelf-dev pahole \
-    zstd xz-utils cpio patch ca-certificates curl perl python3 gawk hostname ccache kmod rustc rust-src bindgen clang libclang-dev git \
-    dnf5 rpm && apt-get clean
+FROM docker.io/library/debian@sha256:519babd7eb8bea95d110bfcd2c322c1a4ddb453dcba0aec454073917eec5d28a
+COPY cross-deb.lock /tmp/cross-deb.lock
+COPY cross-downloads.lock /tmp/cross-downloads.lock
+RUN set -eu; cd /debs; sed 's| pool/.*/|  |' /tmp/cross-downloads.lock > /tmp/packages; \
+    sha256sum -c /tmp/packages; \
+    DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends install $(awk '{print "/debs/" $2}' /tmp/packages); \
+    dpkg-query -W -f='${Package} ${Version}\n' | LC_ALL=C sort > /tmp/installed; \
+    diff -u /tmp/cross-deb.lock /tmp/installed

@@ -1,2 +1,2 @@
-FROM quay.io/fedora/fedora:45
+FROM quay.io/fedora/fedora@sha256:bd43b2b6c71a27c647fc96106ff61fbae1d2d0e46eea7ae5b7ebc95fb5dfa664
 RUN dnf -y install gcc binutils make bc bison flex openssl-devel elfutils-libelf-devel dwarves zstd xz cpio patch curl perl-interpreter python3 findutils diffutils gawk grep sed coreutils hostname gzip tar ccache kmod rust rust-src bindgen-cli clang git && dnf clean all

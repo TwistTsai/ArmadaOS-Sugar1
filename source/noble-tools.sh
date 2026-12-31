@@ -1,35 +1,21 @@
 #!/bin/bash
-# Ubuntu 24.04 amd64. Use signed apt metadata without installing as root.
 set -euo pipefail
-export LC_ALL=C
-mkdir -p .cache/debs
-dest=$(realpath -m "$1")
-mkdir -p "$dest"
-cd .cache/debs
-for spec in dtc-root:device-tree-compiler,libfdt1 btrfs-root:btrfs-progs,liblzo2-2,libzstd1 fakeroot-root:fakeroot,libfakeroot deb-mtools/root:mtools,dosfstools zstd-root:zstd,libzstd1; do
-    dir="$dest/${spec%:*}"
-    mkdir -p "$dir"
-    IFS=, read -ra names <<< "${spec#*:}"
-    for pkg in "${names[@]}"; do
-        version=$(apt-cache policy "$pkg" | awk '$1=="Candidate:" {print $2}')
-        test -n "$version" && test "$version" != '(none)' || { echo "Missing $pkg. Refresh apt indexes."; exit 1; }
-        deb="${pkg}_${version//:/%3a}_amd64.deb"
-        hash=$(apt-cache show "$pkg=$version" | awk '$1=="SHA256:" && !seen++ {print $2}')
-        [[ $hash =~ ^[a-f0-9]{64}$ ]] || exit 1
-        if ! echo "$hash  $deb" | sha256sum -c --status - 2>/dev/null; then
-            rm -f -- "$deb"
-            apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 download "$pkg=$version"
-        fi
-        echo "$hash  $deb" | sha256sum -c -
-        dpkg-deb -x "$deb" "$dir"
+python3 source/debs.py noble
+while read -r hash path; do
+    name=${path##*/}
+    case "${name%%_*}" in
+        device-tree-compiler|libfdt1) dirs=dtc-root ;;
+        btrfs-progs)
+            if [[ $name == btrfs-progs_6.17.* ]]; then dirs=sd-btrfs; else dirs=btrfs-root; fi ;;
+        liblzo2-2) dirs=btrfs-root ;;
+        libzstd1) dirs="btrfs-root zstd-root" ;;
+        fakeroot|libfakeroot) dirs=fakeroot-root ;;
+        mtools|dosfstools) dirs=deb-mtools/root ;;
+        zstd) dirs=zstd-root ;;
+        *) exit 1 ;;
+    esac
+    for dir in $dirs; do
+        mkdir -p "$1/$dir"
+        dpkg-deb -x ".cache/debs/$name" "$1/$dir"
     done
-done
-
-# Noble's mkfs.btrfs lacks --compress for --rootdir.
-pkg=btrfs-progs_6.17.1-1build1_amd64.deb
-if [[ ! -f $pkg ]]; then
-    curl -fL --retry 3 "https://archive.ubuntu.com/ubuntu/pool/main/b/btrfs-progs/$pkg" -o "$pkg.tmp"
-    mv "$pkg.tmp" "$pkg"
-fi
-echo "89fb4fe8fce0d2ca42d2f26d626c7f46181ef6c7c8e2656ea1462579ec9b67e8  $pkg" | sha256sum -c -
-dpkg-deb -x "$pkg" "$dest/sd-btrfs"
+done < source/noble.lock

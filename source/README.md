@@ -4,7 +4,7 @@
 
 ## 安装依赖
 
-首选 Ubuntu 24.04 x86_64 或 WSL2。安装 Git、Podman、QEMU 用户态模拟、Python 3.12、Node.js、npm 和本机镜像工具。Node 低于 22 时，主脚本把 Node 22 和 npm 10 安装到本项目的 .cache/node，不替换系统版本。直接使用 Makefile 做插件开发时请先准备 Node 22+。
+首选 Ubuntu 24.04 x86_64 或 WSL2。安装 Git、Podman、QEMU 用户态模拟、Python 3.12、Node.js、npm 和本机镜像工具。主脚本使用 Node 22.24.0 和 npm 12.2.3。主机版本不匹配时，脚本通过 npm 和[锁文件](node/package-lock.json)自动安装到本项目的 .cache/node，不替换系统版本。直接使用 Makefile 做插件开发时请先准备 Node 22+。
 
 ```bash
 sudo apt-get update
@@ -34,7 +34,7 @@ cd ArmadaOS-Sugar1
 - 首次提示设置镜像内 armada 账户密码，输入时不回显。脚本仅临时保存散列，结束时删除。自动化构建可用 `SUGAR_PASSWORD_HASH_FILE` 指向仓库外一个权限为 0600 的绝对路径，内容为 `openssl passwd -6` 生成的单行散列。避免上传该文件、工作目录和个人镜像。
 - x86_64 主机用 Debian 工具容器交叉编译 ARM64 Linux 和驱动，原生运行 DNF5，QEMU 执行目标系统程序。内核源码从仓库分卷合并并校验。设备工具通过 Ubuntu 签名索引及固定哈希获取。原生 ARM64 主机直接使用 ARM64 工具链。
 - 同名成品存在时先移出 out。`make clean-image` 只清除分区组装现场，`make clean` 还会清除 .work 和 modules，保留 out 及 .cache。完整系统编译已完成时可用 `make assemble-installer` 或 `make assemble-sd` 复用内核和系统层，两次组装之间运行 `make clean-image`。
-- `make source-packages` 下载并校验 [37 个上游组件容器](containers.lock)。另一个组件是本地编译的内核。组件源码哈希见 [components.lock](components.lock)。
+- `make source-packages` 按摘要下载并校验 ARM64 Fedora bootc 和 [37 个上游组件容器](containers.lock)。另一个组件是本地编译的内核。组件源码哈希见 [components.lock](components.lock)。
 
 - `make components` 生成插件和运行时包。插件源码默认取自根目录的 Armada-Sugar-Control-862d942a，可用 SUGAR_CONTROL 指向独立工作副本。
 - `make source-check` 在 .work/src 组装 ArmadaOS 工程，替换插件并运行上游商店及模拟器插件的检查，校验 38 个组件的源码哈希和三个插件包。
@@ -44,7 +44,22 @@ cd ArmadaOS-Sugar1
 
 源码路径使用仓库内的 ArmadaOS、适配工程、Linux 7.4 源码分卷和插件，联网获取 ARM64 Fedora、RPM、Armada 组件、npm 依赖和 Decky Loader。仓库中的 Fedora 构建配方、bootc、OpenABL、dtbloader 和 Decky 源码用于追溯。系统组装使用发行方的基础镜像和组件，未从零重编全部上游软件包。修改 packages 内的组件后应重建对应包并核对哈希，避免混用旧容器。
 
-默认基础镜像为 `quay.io/fedora/fedora-bootc:45` 的 ARM64 版本，该标签会更新。可指定 `FEDORA_BOOTC` 使用本地已保存的 ARM64 镜像。原构建使用 Fedora 45.20261229.0，OSTree 提交为 `84059a984eef6897d2fce2fe32838d572aaed619435d59c3f1d28a33a4d2d78a`。基础镜像未记录对应的构建配方 Git 提交，Fedora-bootc-45-7a4e8dda 是该镜像生成时间之前的参考快照。bootc RPM 版本为 1.17.1-1.fc45。版本记录见 [INPUTS](INPUTS)。新构建的包版本、时间戳和镜像哈希可能变化。
+### 自动获取与版本校验
+
+运行 `./build-local.sh` 默认生成两种镜像，与 `./build-local.sh both` 等效。请先安装上方的主机依赖。无需手动寻找历史镜像、下载组件或导入容器。脚本按阶段获取依赖，首次构建全程需要网络。
+
+| 构建输入 | 获取方式 |
+|---|---|
+| Fedora bootc 45.20261230.0 ARM64 | 从 Quay 按[清单摘要](fedora.lock)获取。对应上一次源码构建成功的版本。基础镜像配方目录是参考快照。 |
+| ArmadaOS c8e8a363 | 组件按 [GHCR 摘要](containers.lock) 下载并用于构建。内核和设备模块本地编译。 |
+| x86_64 交叉工具链 | [Debian 基础镜像](CrossContainerfile)按摘要选取。[225 个安装包](cross-downloads.lock)优先从 Debian 镜像下载，缺失时查找 20261231T010000Z 快照。校验 SHA-256 后断网安装，复核[工具链包版本](cross-deb.lock)。 |
+| Ubuntu 24.04 x86_64 组装工具 | [11 个安装包](noble.lock)按 SHA-256 校验，解包到 .work/tools。 |
+| Fedora 与第三方 RPM | 按[成品版本](system-rpm.lock)和[中间版本](base-extra.lock)生成 DNF 版本锁。组装前比对最终系统的 1,640 个 RPM 的名称、版本、架构。排除 RPM 公钥记录。 |
+| 插件与运行时 | npm ci 使用各工程的锁文件。Decky Loader 3.3.1 和 4.0.0、Winetricks、Flathub 配置按 SHA-256 校验。 |
+
+当前主机的 Podman、npm 和仓库内 .cache 会复用下载。若下载中断，修复网络后重跑原命令。若已经开始分区组装，请按上面的清理说明处理。版本不符时先查看日志差异，脚本不会切换到新版本继续出图。上游删除历史包且本地无缓存时，构建会停止。镜像创建时间、账户密码和文件系统标识会变化，校验针对本次生成的文件。
+
+开发时可显式设置 `FEDORA_BOOTC` 覆盖基础镜像，最终 RPM 检查仍生效。原生 ARM64 主机的内核工具镜像单独按摘要选取，容器内工具使用 Fedora 软件源，未按 x86_64 交叉工具链清单锁定。
 
 ## 从已有本地输入重新组装
 
@@ -74,6 +89,8 @@ make clean
 
 ## 已验证的构建范围
 
-在 Ubuntu 24.04 x86_64（WSL2）上，从公开仓库克隆 `630fd8d` 后分阶段执行源码构建和两种镜像的组装。使用 Fedora bootc ARM64 45.20261230.0、公开软件源和本机缓存的已校验组件，交叉编译 Linux 7.4 与设备模块。基础系统包含 1,355 个 aarch64 RPM 和 254 个 noarch RPM。
+在 Ubuntu 24.04 x86_64（WSL2）上，用新的本地克隆目录和本次构建脚本运行 `./build-local.sh`，一次生成两种镜像。使用 Fedora bootc ARM64 45.20261230.0，交叉编译 Linux 7.4 与设备模块。最终系统的 1,640 个 RPM 与上次成功构建的包名、版本和架构一致。
+
+测试使用了本机 Podman 和 npm 缓存，未在另一台空缓存主机上全量下载。另行匿名校验了 40 个容器清单，并用独立空存储验证按摘要拉取一个 Armada 组件。
 
 安装镜像和 SD 直启镜像均通过 SHA-256、分区校验、启动文件路径检查和 Btrfs 文件回读（各 155 个文件）。该环境的 QEMU 缺少 openat2，`bootc container lint` 未完成。此次构建未验证真机启动、写入内置存储或原生 ARM64 主机构建。主页硬件测试记录来自此前的实机测试。

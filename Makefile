@@ -31,18 +31,25 @@ BUILDER := localhost/sugar1-cross:45
 BUILDER_ARCH := amd64
 CONTAINERFILE := source/CrossContainerfile
 CROSS := aarch64-linux-gnu-
+BUILD_NETWORK := none
+BUILD_FLAGS := -v "$(CURDIR)/.cache/cross-debs:/debs:ro"
+.PHONY: cross-debs
+cross-debs:
+	python3 source/debs.py cross-downloads
+builder: cross-debs
 source-base: source-tree builder
 	podman unshare bash source/base.sh
 else ifeq ($(HOST_ARCH),aarch64)
 BUILDER := localhost/sugar1-kbuild-arm64:45
 BUILDER_ARCH := arm64
+BUILD_NETWORK := host
 CONTAINERFILE := source/KernelContainerfile
 source-base: source-tree
 else
 $(error Supported build hosts are x86_64 and aarch64)
 endif
 builder:
-	podman build --network host --layers --arch $(BUILDER_ARCH) -f $(CONTAINERFILE) -t $(BUILDER) source
+	podman build --network $(BUILD_NETWORK) $(BUILD_FLAGS) --layers --arch $(BUILDER_ARCH) -f $(CONTAINERFILE) -t $(BUILDER) source
 kernel: source-tree builder
 	podman run --rm --network none --arch $(BUILDER_ARCH) -e CROSS_COMPILE=$(CROSS) -v "$(CURDIR):/project" -w /project $(BUILDER) bash source/kernel.sh
 .PHONY: source-packages

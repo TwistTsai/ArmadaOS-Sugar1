@@ -10,3 +10,4 @@ FROM scratch
 COPY armada-kernel-*.tar.zst* /kernel/
 CONTAINER
 python3 ../../source/rootfs.py
+python3 ../../source/rpm_lock.py

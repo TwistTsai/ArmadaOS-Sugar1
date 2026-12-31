@@ -1,5 +1,6 @@
-"""Resolve the public Armada packages by tag and verify their OCI manifests."""
+"""Resolve the public Armada packages by digest and verify their OCI manifests."""
 import concurrent.futures
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -14,7 +15,13 @@ if expected != packages.keys():
     raise ValueError('Component list and registry lock disagree')
 
 
-def fetch(ref):
+fedora = (root / 'fedora.lock').read_text().strip()
+if not os.getenv('FEDORA_BOOTC'):
+    packages[fedora] = fedora.split('@')[1]
+
+
+def fetch(tag):
+    ref = tag if '@' in tag else tag.rsplit(':', 1)[0] + '@' + packages[tag]
     for attempt in range(3):
         if not subprocess.run(["podman", "image", "exists", ref]).returncode:
             break
@@ -27,7 +34,7 @@ def fetch(ref):
         time.sleep(5 * (attempt + 1))
     digest = subprocess.check_output(['podman', 'image', 'inspect', '--format',
                                       '{{.Digest}}', ref], text=True).strip()
-    if packages[ref] != digest:
+    if packages[tag] != digest:
         raise ValueError('Manifest mismatch for ' + ref)
     print('Verified', ref, flush=True)
 

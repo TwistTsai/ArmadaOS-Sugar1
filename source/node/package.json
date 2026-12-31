@@ -1,0 +1,1 @@
+{"name":"sugar1-build-tools","private":true,"dependencies":{"npm":"12.2.3"},"optionalDependencies":{"node-linux-x64":"22.24.0","node-linux-arm64":"22.24.0"}}

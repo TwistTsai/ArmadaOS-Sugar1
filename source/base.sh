@@ -3,10 +3,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.work"
 test -n "${_CONTAINERS_USERNS_CONFIGURED:-}"
-base=${FEDORA_BOOTC:-quay.io/fedora/fedora-bootc:45}
+base=${FEDORA_BOOTC:-$(cat ../source/fedora.lock)}
 id=$(podman create --arch arm64 --pull=missing "$base" true)
 trap 'podman rm -f "$id" >/dev/null' EXIT
 root=$(podman mount "$id")
+test ! -e "$root/etc/dnf/versionlock.toml"
+install -m0644 src/build_files/versionlock.toml "$root/etc/dnf/versionlock.toml"
 mkdir -p native-cache
 podman run --rm --arch amd64 --network host -v "$root:/target" \
     -v "$PWD/native-cache:/target/var/cache" --tmpfs /target/var/log \
@@ -26,5 +28,6 @@ source /tmp/base.sh
 rpm --root /target -qa --qf "%{ARCH}\n" | sort | uniq -c
 test -z "$(rpm --root /target -qa --qf "%{NAME} %{ARCH}\n" | grep -Ev " (noarch|aarch64)$|^gpg-pubkey " || :)"
 '
+rm "$root/etc/dnf/versionlock.toml"
 podman unmount "$id"
 podman commit "$id" localhost/sugar1-native-base:45

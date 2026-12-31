@@ -23,7 +23,7 @@ if recipe.count(lint) != 1:
     raise ValueError('Unexpected upstream bootc check')
 args = ['podman', 'build', '--network=host', '--platform', 'linux/arm64',
         '--pull=missing', '--target', 'armada-rootfs', '-t', 'localhost/armada-sugar1:dev']
-base = os.getenv('FEDORA_BOOTC', 'quay.io/fedora/fedora-bootc:45')
+base = os.getenv('FEDORA_BOOTC', (src.parents[1] / 'source/fedora.lock').read_text().strip())
 cross = platform.machine() == 'x86_64'
 if cross:
     base = 'localhost/sugar1-native-base:45'
@@ -31,6 +31,7 @@ if cross:
     recipe = recipe.replace(lint, """RUN bootc container lint >/tmp/bootc-lint 2>&1 || { cat /tmp/bootc-lint >&2; grep -Fxq 'error: Linting: Function not implemented (os error 38)' /tmp/bootc-lint || exit 1; echo 'QEMU lacks openat2, bootc lint incomplete' >&2; }; cat /tmp/bootc-lint; rm /tmp/bootc-lint""")
 args.extend(['--build-arg', f'BASE_IMAGE={base}'])
 lockfile = src.parents[1] / 'source/components.lock'
+manifests = dict(line.split() for line in lockfile.with_name("containers.lock").read_text().splitlines())
 locked = dict(row.split() for row in lockfile.read_text().splitlines())
 refs = {line.split()[1] for line in recipe.splitlines()
         if line.startswith('ARG ') and line.endswith('_REF')}
@@ -47,7 +48,8 @@ for script in sorted(Path('packages').glob('*/build.sh')):
     if package == 'kernel':
         ref = f'localhost/armada/pkg/kernel:{digest}'
     else:
-        ref = f'ghcr.io/armada-os/armada/pkg/{package}:{digest}'
+        repo = f'ghcr.io/armada-os/armada/pkg/{package}'
+        ref = repo + '@' + manifests[repo + ':' + digest]
     args.extend(['--build-arg', f'{key}={ref}'])
 if locked or refs:
     raise ValueError('Package graph mismatch')

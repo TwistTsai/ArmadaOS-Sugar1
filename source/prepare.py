@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import tempfile
 
+from rpm_lock import write_lock
+
 root = Path(__file__).resolve().parents[1]
 port = root
 source = root / 'source'
@@ -43,6 +45,17 @@ def prepare(tree):
     plugin = tree / 'decky/armada-control'
     shutil.rmtree(plugin)
     shutil.copytree(work / 'control', plugin)
+    files = tree / 'build_files'
+    write_lock(files / 'versionlock.toml')
+    with (files / '10-base-packages.sh').open('a') as f:
+        f.write("\necho '3371dd250e61d9e1633630073fefda153cd4426f72f4afa0c3373ae2e8fea03a"
+                "  /etc/flatpak/remotes.d/flathub.flatpakrepo' | sha256sum -c -\n")
+    build = files / 'build.sh'
+    marker = 'cd /ctx/build_files'
+    build.write_text(build.read_text().replace(marker, marker + '''
+test ! -e /etc/dnf/versionlock.toml
+install -m0644 versionlock.toml /etc/dnf/versionlock.toml
+''') + '\nrm -f /etc/dnf/versionlock.toml\n')
     loader = tree / 'build_files/45-install-decky-plugins.sh'
     script = loader.read_text()
     start = script.index('decky_releases=')

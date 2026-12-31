@@ -2,7 +2,8 @@
 set -euo pipefail
 umask 022
 cd "$(dirname "$0")"
-case "${1:-}" in
+if [[ $# == 0 ]]; then set -- both; fi
+case "$1" in
     installer|sd) targets=("$1") ;;
     both) targets=(installer sd) ;;
     *) echo "Usage: $0 installer|sd|both [existing-input-directory]" >&2; exit 2 ;;
@@ -31,12 +32,17 @@ fi
 for cmd in git podman make openssl systemd-hwdb python3 node npm cpio ostree zstd; do
     command -v "$cmd" >/dev/null || { echo "Missing $cmd. See source/README.md." >&2; exit 1; }
 done
-if ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'; then
-    npm install --no-audit --no-fund --prefix "$PWD/.cache/node" node@22.24.0 npm@10.9.4
+if [[ $(node --version) != v22.24.0 || $(npm --version) != 12.2.3 ]]; then
+    mkdir -p .cache/node
+    cp source/node/package*.json .cache/node/
+    (cd .cache/node && npm ci --ignore-scripts --prefer-offline --no-audit --no-fund)
     export PATH="$PWD/.cache/node/node_modules/.bin:$PATH"
 fi
-node --version
-npm --version
+[[ $(node --version) == v22.24.0 && $(npm --version) == 12.2.3 ]] || {
+    echo "Could not activate locked Node.js and npm versions." >&2
+    exit 1
+}
+echo "Node $(node --version), npm $(npm --version)"
 python3 -c 'import sys; assert sys.version_info >= (3,12)'
 if [[ $(uname -m) == x86_64 ]]; then
     grep -q '^flags:.*F' /proc/sys/fs/binfmt_misc/qemu-aarch64 ||
