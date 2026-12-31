@@ -1,0 +1,90 @@
+"""Mirror the internal xpad's mixed FF output onto the AW86927."""
+import fcntl
+import select
+import struct
+import time
+from pathlib import Path
+
+from sugar1_hw import motor, read, RUN, CHASSIS_PREF, CHASSIS_MODE, set_chassis_only
+
+EVENT = struct.Struct('@llHHi')
+FF_RUMBLE = 0x50
+EV_FF = 0x15
+EVIOCSFF = 0x40304580  # struct ff_effect on arm64
+LEASE_MS = 1000
+
+
+# Equal-duration on-device comparison at quarter, half and three-quarter
+# intensity. Preserve the endpoints and interpolate between the samples.
+CURVE = ((0, 0), (16384, 6500), (32768, 20500), (49152, 52000), (65535, 65535))
+
+
+def amplitude(strong, weak):
+    # Keep the louder channel and mix the quieter one into the headroom.
+    # Unlike addition, this does not clip two medium signals to full power.
+    low, high = sorted((strong, weak))
+    mixed = high + low * (65535 - high) // (2 * 65535)
+    for (x0, y0), (x1, y1) in zip(CURVE, CURVE[1:]):
+        if mixed <= x1:
+            return y0 + (mixed - x0) * (y1 - y0) // (x1 - x0)
+    return 65535
+
+
+def gamepad():
+    for node in Path('/sys/class/input').glob('event*'):
+        dev = node/'device'
+        levels = dev/'sugar1_rumble'
+        if (read(dev/'phys') == 'usb-0001:01:00.0-1/input0' and levels.exists()):
+            return levels
+
+
+def follow(levels, target):
+    # One owned slot. Closing the fd also erases it on disconnect or exit.
+    with levels.open('rb', buffering=0) as src, target.open('r+b', buffering=0) as out:
+        if CHASSIS_MODE.exists():
+            set_chassis_only(CHASSIS_PREF.exists())
+        poll = select.poll()
+        poll.register(src, select.POLLPRI)
+        effect = bytearray(48)
+        struct.pack_into('<Hh', effect, 0, FF_RUMBLE, -1)
+        struct.pack_into('<H', effect, 10, LEASE_MS)
+        slot = -1
+        active = 0
+        print('Following', levels, 'on', target, flush=True)
+        while True:
+            src.seek(0)
+            data = src.read(64)
+            if not data:
+                return
+            strong, weak = map(int, data.split())
+            # Combine the two channels into one bounded amplitude. The AW
+            # driver applies the user's FF_GAIN separately, including mute.
+            level = amplitude(strong, weak)
+            if level and (RUN/'asleep').exists():
+                level = 0
+            if level != active and level:
+                struct.pack_into('<HH', effect, 16, level, 0)
+                fcntl.ioctl(out, EVIOCSFF, effect, True)
+                slot = struct.unpack_from('<h', effect, 2)[0]
+            if level or active:
+                out.write(EVENT.pack(0, 0, EV_FF, slot, int(bool(level))))
+            active = level
+            # Refresh a sustained effect before it expires. A stalled
+            # follower cannot leave the motor running indefinitely.
+            events = poll.poll(LEASE_MS // 2 if active else 2000)
+            if events and events[0][1] & (select.POLLHUP | select.POLLNVAL):
+                return
+
+
+while True:
+    levels = None
+    try:
+        levels, target = gamepad(), motor()
+        if levels and target:
+            follow(levels, target)
+    except OSError as exc:
+        if exc.errno not in (2, 19):
+            print(exc, flush=True)
+    if CHASSIS_MODE.exists() and read(CHASSIS_MODE) == 'Y':
+        set_chassis_only(False)
+    time.sleep(.25 if levels else 1)

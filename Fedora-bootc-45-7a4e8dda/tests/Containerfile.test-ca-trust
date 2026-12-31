@@ -1,0 +1,5 @@
+# This is a disposable image: the test modifies vendor and local trust sources.
+# Replace the base with the image under test using --from.
+FROM localhost/fedora-bootc
+COPY ca-trust.sh /tmp/ca-trust.sh
+RUN bash /tmp/ca-trust.sh

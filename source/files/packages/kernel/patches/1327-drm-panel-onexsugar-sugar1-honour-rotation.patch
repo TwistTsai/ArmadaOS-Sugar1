@@ -1,0 +1,60 @@
+From: virtudude <virtudude@protonmail.com>
+Subject: [PATCH] drm/panel: onexsugar-sugar1: honour the DT rotation property
+
+The Sugar 1 panels are portrait-native, so the board DTS needs to supply
+the physical mounting rotation.  Add the drm_panel get_orientation
+callback and parse the standard rotation property in probe so KWin and
+gamescope receive the correct panel orientation.
+---
+--- a/drivers/gpu/drm/panel/panel-onexsugar-sugar1.c
++++ b/drivers/gpu/drm/panel/panel-onexsugar-sugar1.c
+@@ -14,8 +14,10 @@
+ #include <linux/of.h>
+ #include <linux/regulator/consumer.h>
+ 
++#include <drm/drm_connector.h>
+ #include <drm/drm_mipi_dsi.h>
+ #include <drm/drm_modes.h>
++#include <drm/drm_of.h>
+ #include <drm/drm_panel.h>
+ 
+ #include <video/mipi_display.h>
+@@ -46,6 +48,7 @@
+ 	struct regulator_bulk_data *supplies;
+ 	struct gpio_desc *reset_gpio;
+ 	const struct onexsugar_panel_desc *desc;
++	enum drm_panel_orientation orientation;
+ };
+ 
+ static const struct regulator_bulk_data onexsugar_panel_supplies[] = {
+@@ -410,10 +413,19 @@
+ 	return 1;
+ }
+ 
++static enum drm_panel_orientation
++onexsugar_panel_get_orientation(struct drm_panel *panel)
++{
++	struct onexsugar_panel *ctx = to_onexsugar_panel(panel);
++
++	return ctx->orientation;
++}
++
+ static const struct drm_panel_funcs onexsugar_panel_funcs = {
+ 	.prepare = onexsugar_panel_prepare,
+ 	.unprepare = onexsugar_panel_unprepare,
+ 	.get_modes = onexsugar_panel_get_modes,
++	.get_orientation = onexsugar_panel_get_orientation,
+ };
+ 
+ static int onexsugar_panel_bl_update_status(struct backlight_device *bl)
+@@ -461,6 +473,10 @@
+ 		return PTR_ERR(ctx);
+ 
+ 	ctx->desc = desc;
++
++	ret = drm_of_get_panel_orientation(dev->of_node, &ctx->orientation);
++	if (ret < 0)
++		return dev_err_probe(dev, ret, "failed to get panel orientation\n");
+ 
+ 	ret = devm_regulator_bulk_get_const(dev,
+ 					    ARRAY_SIZE(onexsugar_panel_supplies),

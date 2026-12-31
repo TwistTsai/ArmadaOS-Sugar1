@@ -1,26 +1,35 @@
 .DEFAULT_GOAL := image
 SHELL := /bin/bash
-.PHONY: image plugin drivers clean fetch preflight
+export SUGAR_CONTROL := $(abspath $(or $(SUGAR_CONTROL),Armada-Sugar-Control-862d942a))
 export PYTHONOPTIMIZE :=
-fetch:
-	cd sugar1 && python3 upstream/fetch.py
-preflight:
-	cd sugar1 && bash upstream/prepare.sh --check
-	for tool in node npm $(CROSS_COMPILE)gcc tar; do command -v "$$tool" || exit 1; done
-plugin drivers: | preflight
-image: plugin drivers
-	cd sugar1 && bash upstream/prepare.sh && bash release.sh
-	$(MAKE) clean
+.PHONY: image source-sd local-image plugin components runtime source-tree source-check kernel source-system clean
+image: source-system
+	bash source/image.sh
+source-sd: source-system
+	SUGAR_SD_ONLY=1 bash source/image.sh
+.PHONY: local-sd
+local-sd:
+	SUGAR_SD_ONLY=1 bash source/reassemble.sh
+local-image:
+	bash source/reassemble.sh
 plugin:
-	cd decky/armada-control && npm ci --prefer-offline --no-audit --no-fund && npm run build
-CROSS_COMPILE ?= aarch64-linux-gnu-
-drivers:
-	mkdir -p sugar1/.work/kbuild sugar1/.work/drivers sugar1/modules
-	tar xzf sugar1/upstream/linux-7.2.6-headers.tar.gz -C sugar1/.work/kbuild
-	cp sugar1/drivers/{Makefile,*.c} sugar1/.work/drivers/
-	$(MAKE) -C sugar1/.work/kbuild M="$(CURDIR)/sugar1/.work/drivers" ARCH=arm64 CROSS_COMPILE=$(CROSS_COMPILE) $(if $(filter 13,$(shell $(CROSS_COMPILE)gcc -dumpversion)),CONFIG_CC_HAS_MIN_FUNCTION_ALIGNMENT=) modules
-	cd sugar1 && cp .work/drivers/{hid-oxp,sugar1_touch}.ko modules/ && cp .work/drivers/xpad.ko modules/sugar1-xpad.ko
+	$(MAKE) -C "$(SUGAR_CONTROL)" build
+	mkdir -p .work
+	python3 source/plugin.py
+components: plugin runtime
+runtime:
+	python3 source/bundle.py runtime
+source-tree: plugin
+	python3 source/prepare.py
+source-check: source-tree
+	bash source/check.sh
+kernel: source-tree
+	podman build --arch arm64 -f source/KernelContainerfile -t localhost/sugar1-kbuild-arm64:45 source
+	podman run --rm --arch arm64 -v "$(CURDIR):/project" -w /project localhost/sugar1-kbuild-arm64:45 bash source/kernel.sh
+source-system: kernel source-check
+	bash upstream/tools.sh "$(CURDIR)/.work/tools"
+	bash source/system.sh
 clean:
-	@test ! -L sugar1/.work
-	@if test -d sugar1/.work; then find sugar1/.work -type d ! -writable -exec chmod u+rwx {} +; fi
-	rm -rf -- sugar1/.work sugar1/modules decky/armada-control/node_modules decky/armada-control/dist
+	@test ! -L .work
+	@if test -d .work; then podman unshare find .work -xdev -depth -delete; fi
+	@if test -d modules; then find modules -depth -delete; fi

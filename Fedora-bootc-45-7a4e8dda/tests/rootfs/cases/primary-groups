@@ -1,0 +1,12 @@
+#!/bin/bash
+set -xeuo pipefail
+# Static users must retain matching primary groups after rootfs construction.
+for account in rpc:32 sshd:74 dbus:81; do
+  user=${account%:*}
+  gid=${account#*:}
+  test "$(id -g "$user")" = "$gid"
+  for key in "$user" "$gid"; do
+    test "$(getent group "$key" | cut -d: -f1,3)" = "$account"
+  done
+  grep -q "^${user}:[^:]*:${gid}:" /usr/lib/group
+done

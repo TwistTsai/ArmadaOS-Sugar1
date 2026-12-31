@@ -1,0 +1,162 @@
+diff --git a/build_files/55-generate-initramfs.sh b/build_files/55-generate-initramfs.sh
+index 99ead96..01e6e44 100755
+--- a/build_files/55-generate-initramfs.sh
++++ b/build_files/55-generate-initramfs.sh
+@@ -18,6 +18,9 @@ early_firmware=(
+     /usr/lib/firmware/qcom/sm7750/retroidpocket/duo/gen70e00_zap.mbn
+     /usr/lib/firmware/qcom/sm7750/retroidpocket/duo/adsp.mbn
+     /usr/lib/firmware/qcom/sm7750/retroidpocket/duo/adsp_dtb.mbn
++    /usr/lib/firmware/qcom/sm8650/gen70900_zap.mbn
++    /usr/lib/firmware/qcom/sm8650/adsp.mbn
++    /usr/lib/firmware/qcom/sm8650/adsp_dtb.mbn
+ )
+ 
+ # The omitted modules load the ADSP driver early and add 40 MB of laptop firmware.
+diff --git a/packages/kernel/PATCHES.md b/packages/kernel/PATCHES.md
+index 16e45bb..91aaced 100644
+--- a/packages/kernel/PATCHES.md
++++ b/packages/kernel/PATCHES.md
+@@ -1434,3 +1434,63 @@ no equivalent submission was found, or a permanent URL to the upstream submissio
+   source: https://github.com/Eterst/armada/blob/4cb4a03b19f630e4f39ca666f153a1d0aeb0760b/packages/kernel/patches/1308-drm-panel-vtdr6130-add-odin2portal.patch
+   upstream: local
+   notes: Removes a redundant comment from the panel descriptor patch.
++
++- `patches/1319-drm-panel-add-onexsugar-sugar1.patch`
++  source: armada
++  upstream: local
++  notes: Adds the ONEXSUGAR Sugar 1 dual MIPI-DSI panel driver (VTDR6110C and CH13721).
++
++- `patches/1320-input-hynitron-cst66xx-support-cst3548-cst3640.patch`
++  source: armada
++  upstream: local
++  notes: Makes the runtime-only CST66xx touchscreen driver multi-instance and adds the CST3548/CST3640 boot handshake.
++
++- `patches/1321-input-add-onexsugar-gamepad-upgrade-and-srbe110301.patch`
++  source: armada
++  upstream: local
++  notes: Adds the Sugar 1 gamepad MCU/Hall driver and the srbe110301 side-button driver.
++
++- `patches/1322-input-aw86927-add-haptic_hv-compatible.patch`
++  source: armada
++  upstream: local
++  notes: Matches the vendor awinic,haptic_hv compatible used by the Sugar 1 AW86927 haptic controller.
++
++- `patches/1323-ASoC-aw88399-add-of-match-and-sound-channel.patch`
++  source: armada
++  upstream: local
++  notes: Adds OF matching for awinic,aw88399 and awinic,aw883xx_smartpa and parses sound-channel before awinic,audio-channel.
++
++- `patches/1324-input-hynitron-cst66xx-add-power-control.patch`
++  source: armada
++  upstream: local
++  notes: Adds a power_enabled sysfs control to CST3640/CST3548 so the Sugar 1 fold monitor can stop the secondary touch controller and release its dedicated vdd rail without affecting the shared 1.8V I/O supply.
++
++- `patches/1325-bluetooth-hci_qca-log-hardware-error.patch`
++  source: armada
++  upstream: local
++  notes: Logs the QCA hardware error code before recovery to preserve the exact controller failure cause in bring-up logs.
++
++- `patches/1326-power-sequencing-pwrseq-qcom-wcn-send-pdc.patch`
++  source: armada
++  upstream: local
++  notes: Sends the WCN7850 DT PDC initialization table through AOSS QMP when the shared WiFi/Bluetooth power sequencer enables the module supplies, matching the stock firmware RF/BB rail setup.
++
++- `patches/1327-drm-panel-onexsugar-sugar1-honour-rotation.patch`
++  source: armada
++  upstream: local
++  notes: Adds the drm_panel get_orientation callback and parses the standard DT rotation property for the Sugar 1 VTDR6110C and CH13721 panels.
++
++- `patches/1328-misc-add-onexsugar-sugar1-fold-hall.patch`
++  source: armada
++  upstream: local
++  notes: Adds the GPIO65 BU52053NVX fold Hall driver exposing hall_raw/folded and change uevents without registering SW_LID.
++
++- `patches/1329-ASoC-sc8280xp-add-onexsugar-sugar1.patch`
++  source: armada
++  upstream: local
++  notes: Adds the onexsugar,sugar1-sndcard compatible, PRIMARY_MI2S_RX channel-map support and the Speaker Channel Swap control used to match speaker channel order to the display orientation.
++
++- `dts/sm8650-onexsugar-sugar1.dts`
++  source: armada
++  upstream: local
++  notes: Sugar 1 ArmadaOS board description with dual DSI panels, WCN7850, PCIe1/ASM3042 gamepad, AW88399 audio, AW86927 haptics, GPIO65 fold Hall and GPIO66 gamepad Hall.
+diff --git a/packages/kernel/config/armada-kernel.config.overrides b/packages/kernel/config/armada-kernel.config.overrides
+index eb163ad..3b99165 100644
+--- a/packages/kernel/config/armada-kernel.config.overrides
++++ b/packages/kernel/config/armada-kernel.config.overrides
+@@ -128,6 +128,7 @@ CONFIG_DRM_PANEL_AYANEO_WT0600_2K=y         # AYANEO Pocket S 2K and Pocket S2
+ CONFIG_DRM_PANEL_AYANEO_WT0600_1K=y         # AYANEO Pocket S 1K
+ CONFIG_DRM_PANEL_MANGMI_AIR_Y_PRO=y         # MANGMI Air Y Pro
+ CONFIG_DRM_PANEL_AYANEO_AR18=y              # AYANEO Pocket MICRO 2
++CONFIG_DRM_PANEL_ONEXSUGAR_SUGAR1=y         # ONEXSUGAR Sugar 1 (CH13721 + VTDR6110C)
+ 
+ # ============== Input ==============
+ CONFIG_INPUT_JOYSTICK=y
+@@ -136,6 +137,8 @@ CONFIG_JOYSTICK_RSINPUT=m
+ CONFIG_JOYSTICK_MCU=y                     # KONKR Pocket FIT Elite SPI gamepad
+ CONFIG_INPUT_KONKR_SYSBTN=y               # KONKR Pocket FIT Elite system buttons
+ CONFIG_JOYSTICK_MANGMI_POCKET_MAX=m       # MANGMI Pocket Max + Air Y Pro
++CONFIG_INPUT_ONEXSUGAR_GAMEPAD_UPGRADE=y  # ONEXSUGAR Sugar 1 gamepad MCU/hall
++CONFIG_INPUT_SRBE110301=y                 # ONEXSUGAR Sugar 1 side buttons
+ 
+ # ============== Touchscreens ==============
+ CONFIG_TOUCHSCREEN_HIMAX_HX83112B=m
+@@ -158,9 +161,13 @@ CONFIG_LEDS_AW200XX=m                    # MANGMI Pocket Max + Air Y Pro
+ CONFIG_INPUT_AW86927=m
+ CONFIG_INPUT_QCOM_HV_HAPTICS=m              # required by SM8550/SM8750 AYN common DTSI
+ 
++# ============== Sensors / Hall ==============
++CONFIG_ONEXSUGAR_SUGAR1_FOLD_HALL=y       # ONEXSUGAR Sugar 1 GPIO65 fold hall
++
+ # ============== PWM ==============
+ CONFIG_PWM_CLK=y
+ CONFIG_PWM_SN3112=m
++CONFIG_PWM=y                           # ONEXSUGAR Sugar 1 PM8550 LPG fan/RGB
+ 
+ # ============== Panel power + backlight ==============
+ CONFIG_DRM_PANEL_ILITEK_IL97680A=y          # Retroid Pocket Nova
+@@ -187,6 +194,7 @@ CONFIG_HID_SONY=m
+ CONFIG_HID_NINTENDO=m
+ CONFIG_HID_MICROSOFT=y
+ CONFIG_HID_AYANEO=m                       # AYANEO Pocket MICRO 2
++CONFIG_HID_OXP=m                          # OneXPlayer HID controller support
+ CONFIG_JOYSTICK_XPAD=m
+ CONFIG_JOYSTICK_XPAD_FF=y
+ CONFIG_JOYSTICK_XPAD_LEDS=y
+@@ -195,6 +203,8 @@ CONFIG_JOYSTICK_XPAD_LEDS=y
+ CONFIG_SND_SOC_AW88166=m
+ CONFIG_SND_SOC_ES8326=m
+ CONFIG_SND_SOC_AW88261=m               # KONKR Pocket FIT Elite speaker amp
++CONFIG_SND_SOC_AW88395_LIB=m           # ONEXSUGAR Sugar 1 AW88399 SmartPA
++CONFIG_SND_SOC_AW88399=m               # ONEXSUGAR Sugar 1 AW88399 SmartPA
+ # absent snd-seq spams udev at boot — Fedora's snd-pcm modprobe rule pulls it in
+ CONFIG_SND_SEQUENCER=m
+ 
+diff --git a/packages/kernel/patches/series b/packages/kernel/patches/series
+index ee4f3ed..37a9b02 100644
+--- a/packages/kernel/patches/series
++++ b/packages/kernel/patches/series
+@@ -389,3 +389,14 @@
+ 1316-input-himax-support-vdd-and-label.patch
+ 1317-input-rsinput-add-digital-triggers.patch
+ 1318-input-aw86927-support-the-aw8692x-family-and-vendor-waveform-libraries.patch
++1319-drm-panel-add-onexsugar-sugar1.patch
++1320-input-hynitron-cst66xx-support-cst3548-cst3640.patch
++1321-input-add-onexsugar-gamepad-upgrade-and-srbe110301.patch
++1322-input-aw86927-add-haptic_hv-compatible.patch
++1323-ASoC-aw88399-add-of-match-and-sound-channel.patch
++1324-input-hynitron-cst66xx-add-power-control.patch
++1325-bluetooth-hci_qca-log-hardware-error.patch
++1326-power-sequencing-pwrseq-qcom-wcn-send-pdc.patch
++1327-drm-panel-onexsugar-sugar1-honour-rotation.patch
++1328-misc-add-onexsugar-sugar1-fold-hall.patch
++1329-ASoC-sc8280xp-add-onexsugar-sugar1.patch
+diff --git a/system_files/usr/lib/armada/supported-dtbs b/system_files/usr/lib/armada/supported-dtbs
+index 298b659..f8bdf94 100644
+--- a/system_files/usr/lib/armada/supported-dtbs
++++ b/system_files/usr/lib/armada/supported-dtbs
+@@ -29,3 +29,4 @@ qcs8550-ayaneo-pocketds
+ qcs8550-ayaneo-pocketevo
+ qcs8550-ayaneo-pockets1k
+ qcs8550-ayaneo-pockets2k
++sm8650-onexsugar-sugar1

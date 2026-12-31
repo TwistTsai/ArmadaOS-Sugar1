@@ -4,11 +4,11 @@
 >
 > 本项目由 ChatGPT 辅助完成。由于本人没有代码审查能力，本仓库仅发布工程文件和构建说明，**不提供预构建的安装镜像**。如需安装，请按照下文的[构建流程](#构建)自行生成镜像。
 
-用 [ArmadaOS 官方 arm64 OCI](https://github.com/armada-os/armada/pkgs/container/armada) 和仓库内的设备文件构建 Android + ArmadaOS 双系统 microSD 安装卡。无需掌机、原厂 OTA 或旧版镜像。**安装前请阅读[安装说明](#使用)，首装会清空 Android 用户数据。**
+本分支从 Fedora bootc 45 和 [ArmadaOS 源码](https://github.com/armada-os/armada/tree/c8e8a363d71391c64d6687cc5473d73d04927218) 构建 Linux 7.4.0 系统，集成 Sugar 1 设备适配与独立维护的 Armada Sugar Control。支持制作 Android + ArmadaOS 双系统安装卡和独立运行的 SD 直启卡。详见[构建与本地复用](source/README.md)。
 
 ## 硬件现状与实测结果
 
-安装到内置存储后，在游戏模式打开 **Decky → Armada Control** 即可管理硬件。手柄接管默认关闭。
+安装到内置存储后，在游戏模式打开 **Decky → Armada Sugar Control** 即可管理硬件。手柄接管默认关闭。
 
 | 功能 | 当前效果 | Sugar 1 实测状态 |
 | --- | --- | --- |
@@ -17,68 +17,81 @@
 | 爱心键 | 映射为手柄 Guide 键 | 待复验 |
 | 摇杆灯环 | 可调颜色、亮度和预设灯效 | 已实测调色，全部预设待复验 |
 | 陀螺仪 | Steam Deck 和 DualSense 模式可用，变形后自动调整方向 | 已实测方向和睡醒后恢复，长期漂移待测 |
-| 机身马达 | 跟随手柄振动，强弱和长短可区分 | 已实测 |
-| 内置扬声器 | 变形后自动切换左右声道 | 两种形态均已实测 |
+| 机身马达 | 控制器页可调强度、跟随震动和仅使用机身线性马达 | 强度、时长和跟随已实测，仅机身模式待测 |
+| 内置扬声器 | 变形后自动切换左右声道 | 两种形态方向正确，变形后右侧偏弱，待排查 |
 | 内置麦克风 | 系统可识别并录音，两个采集声道内容相同 | 已实测 |
 | 蓝牙音频 | 可播放声音，断开后切回扬声器 | 已实测 MOONDROP LittleWhite，耳机麦克风和 HFP 通话未测 |
 | USB 声卡 | 可外接播放，拔出后切回扬声器 | 已实测 AUDIRECT Atom3 的 UAC1 输出，UAC2 未测 |
-| 性能与风扇 | 可选省电、均衡、性能或自动模式，风扇随温度调速 | 已实测模式切换，持续高温负载待测 |
-| 电池信息 | 显示电量、充放电功率、USB 输入功率及预计续航 | 已实测显示，读数和续航估算精度待测 |
+| 性能与风扇 | 可选省电、均衡、性能或自动模式，风扇随温度调速 | 已实测模式切换，平滑调速经模拟验证，持续高温负载待测 |
+| 硬件状态 | 机身温度汇总 SoC、电池温度和风扇转速，接电显示 USB 输入功率 | 数据读取已实测，新布局待复验 |
 | 充电管理 | 可设充电上限和旁路供电 | 实际限充和旁路效果待验证 |
 | 入睡前冷却 | 浅睡和深睡时，温度超过 46 °C 会先熄屏，降至 46 °C 以下并停扇后再入睡 | 长时间高温场景待测 |
-| 深度休眠（实验性） | 支持电源键和定时唤醒，可查看分段待机耗电 | 已实测，**夜间仍出现过自动唤醒** |
+| 深度休眠（实验性） | 支持电源键和定时唤醒，待机统计保留在系统日志中 | 已实测，**夜间仍出现过自动唤醒** |
 | 外接显示与扩展坞 | DisplayPort 音视频、多外设同时连接 | 未实测 |
 | 无线连接 | Wi-Fi 与蓝牙长时间同时使用的稳定性 | 未实测 |
 
 以上为开发期间的分项实测结果。0.1.1 镜像已通过构建校验，全新安装和重装仍待实机复验。
 
+## 两种镜像
+
+| 用途 | 生成的文件 | 启动行为 |
+| --- | --- | --- |
+| 内置存储安装卡 | `armada-sugar1-0.1.1-installer.img` | 从 microSD 进入 Plasma，打开内置双系统安装向导 |
+| SD 直启卡 | `armada-sugar1-0.1.1-sd.img` | 从 microSD 运行完整系统，默认进入游戏模式，不带内置安装向导 |
+
+两种镜像都写入整张 microSD。只想从 SD 卡运行时，选择直启卡。安装卡已调整 Plasma 自动登录，修复后的首次启动仍待实机复验。
+
 ## 构建
 
-在 Ubuntu 24.04 x86_64 或 WSL2 的 Linux 文件系统中操作。使用普通用户，安装 Node.js 22 和 npm 10。文件系统需支持硬链接、用户扩展属性和稀疏文件。为构建预留 65 GiB 和 60 万个 inode。WSL2 还需检查宿主机实际剩余空间。
+使用普通用户在 Linux 文件系统中生成镜像。先阅读[本地环境、依赖与验证说明](source/README.md)。本仓库仅提供本地构建入口。
+
+**从源码构建**使用 ARM64 Linux、Podman、Node.js 22、npm 10、Python 3.12+ 及 btrfs-progs 6.17+。建议预留 120 GiB。此路径会下载 Fedora ARM64 和部分上游组件。脚本在组装时提示设置本地账户密码。原生 ARM64 全流程仍待验证。
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y make gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu ca-certificates curl python3 cpio e2fsprogs util-linux gzip tar coreutils findutils
-node --version
-npm --version
-unshare -Urm true
-```
-
-~~~bash
-git clone --branch v0.1.1 --depth 1 https://github.com/TwistTsai/ArmadaOS-Sugar1.git
+git clone https://github.com/TwistTsai/ArmadaOS-Sugar1.git
 cd ArmadaOS-Sugar1
-make -j2 image
-~~~
-
-构建先检查宿主机和设备资产，再并行编译插件及外置驱动。可用 `make preflight` 单独检查，或用 `make fetch` 预下载并校验 OCI。已有官方 OCI 时，在仓库根目录指定含 `blobs/sha256/` 的目录。路径使用绝对路径。
-
-```bash
-ARMADA_OCI=/path/to/oci make image
+./build-local.sh installer
+make clean
+./build-local.sh sd
 ```
 
-直接运行 `make image` 会将官方层下载到 `sugar1/.cache/oci`，约 5 GiB。npm 与 Ubuntu 工具包首次构建也需联网。脚本校验每个 OCI 层、系统架构和源提交，缺少的层从 GHCR 补齐。
+**使用已有归档组装**适用于 Ubuntu 24.04 x86_64 或 WSL2。需要另有对应版本的本地输入目录，仓库未包含 OCI 镜像。两条路径均无需 Fedora AMD64 容器。
 
-| 输入 | 固定值 |
+```bash
+inputs="$HOME/codexworks/sugar1-inputs/c8e8a363"
+./build-local.sh installer "$inputs"
+make clean
+./build-local.sh sd "$inputs"
+```
+
+只需一种镜像时，运行对应命令即可。切换目标前执行 `make clean`。成品和校验文件保留在 `out/`。同名成品存在时脚本会停止，先将其移出输出目录。
+
+```bash
+(cd out && sha256sum -c armada-sugar1-0.1.1-installer.img.sha256)
+(cd out && sha256sum -c armada-sugar1-0.1.1-sd.img.sha256)
+```
+
+## 工程目录与来源
+
+Sugar 1 的驱动、硬件服务、系统配置、音频和安装器直接放在根目录的 `drivers/`、`runtime/`、`overlay/`、`audio/` 和 `installer/`。构建入口为 `build-local.sh`。各来源目录名末尾是提交短哈希，完整记录见 [source/INPUTS](source/INPUTS)。
+
+| 工程 | 版本与用途 |
 | --- | --- |
-| 官方 OCI | `ghcr.io/armada-os/armada@sha256:8bc1083e7a46f79049c8780e84ba35dabed301e45deae6b52a11823b84e5291d` |
-| Armada 源提交 | `76a057478fab9e9ee40ccb396ae4323c67c221a4` |
-| 设备内核 | Linux 7.2.6，arm64 |
+| [ArmadaOS](ArmadaOS-c8e8a363/) | 上游源码、构建配方、内核配置与组件工程 |
+| [Armada Sugar Control](Armada-Sugar-Control-862d942a/) | 独立插件快照，构建时覆盖原版 |
+| [Fedora bootc](Fedora-bootc-45-7a4e8dda/) | Fedora 45 基础镜像配方参考快照，实际构建配方提交未能从原镜像确认 |
+| [bootc](bootc-d01e723a/) | bootc 1.17.1 源码 |
+| [Linux](Linux-87b69755/) | Linux 7.4 官方源码分卷，构建时合并并校验 |
+| [OpenABL](OpenABL-v1.4-fcc75aa8/) 和 [dtbloader](dtbloader-1.5.5-b1bf23e8/) | 启动相关工程，分别为 1.4 和 1.5.5 |
+| Decky Loader [3.3.1](decky-loader-v3.3.1-ffd103b9/) 和 [4.0.0](decky-loader-v4.0.0-374ac9bb/) | 对应两种 Steam 界面的源码，用发行文件摘要校验下载内容 |
 
-官方 OCI 来自 GitHub Container Registry，对应 [Armada 源码提交](https://github.com/armada-os/armada/tree/76a057478fab9e9ee40ccb396ae4323c67c221a4)。仓库包含匹配的内核、固件等设备资产，不含 OCI 层或成品镜像。
-
-## 镜像校验
-
-构建完成后，镜像与校验记录位于 `sugar1/out/`。
-
-```bash
-(cd sugar1/out && sha256sum -c armada-sugar1-0.1.1-installer.img.sha256)
-```
-
-构建成功后自动清理中间文件。中断后执行 `make clean` 再重新构建。清理保留 out 和下载缓存，下一次构建前先移走旧成品和摘要。
+系统内只安装 Armada Sugar Control。上游工程目录下保留原项目文件与许可，各子目录的工作流仅作为上游源码存档。
 
 ## 使用
 
-适用设备为已能通过 OpenABL 启动 Linux 的 Sugar 1，UFS 容量 507376566272 字节，逻辑扇区 4096 字节。将镜像写入整张 microSD。本次验证镜像为 15,359,541,248 字节（约 14.30 GiB），不同构建的大小可能略有变化，16 GB 卡需核对实际字节数，容量必须大于或等于 `stat -c%s sugar1/out/armada-sugar1-0.1.1-installer.img` 的输出，32 GB 卡有更充足的余量。请勿把安装卡镜像直接写入 UFS。通过 OpenABL 的 Linux、SD card、Start Linux 启动，先运行 CHECK。
+以下步骤仅适用于内置存储安装卡。直启卡写入后直接通过 OpenABL 的 SD card 入口运行。
+
+适用设备为已能通过 OpenABL 启动 Linux 的 Sugar 1，UFS 容量 507376566272 字节，逻辑扇区 4096 字节。将镜像写入整张 microSD。容量按成品实际字节数核对，容量必须大于或等于 `stat -c%s out/armada-sugar1-0.1.1-installer.img` 的输出，32 GB 卡有更充足的余量。请勿把安装卡镜像直接写入 UFS。通过 OpenABL 的 Linux、SD card、Start Linux 启动，先运行 CHECK。
 
 | 入口 | 用途 |
 | --- | --- |

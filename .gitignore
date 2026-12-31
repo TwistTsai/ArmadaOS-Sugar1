@@ -1,9 +1,9 @@
 __pycache__/
 *.pyc
-/sugar1/.work/
-/sugar1/.cache/
-/sugar1/out/
-/sugar1/modules/
+/.work/
+/.cache/
+/out/
+/modules/
 /AGENTS.md
 *.img
 *.img.*
@@ -35,3 +35,5 @@ known_hosts
 Steam/
 userdata/
 *.log
+
+/.tmp-check/

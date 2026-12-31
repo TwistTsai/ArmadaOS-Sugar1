@@ -1,0 +1,9 @@
+#!/bin/bash
+set -xeuo pipefail
+# Verify the bootupd EFI has both grub2 and shim components installed.
+# (Note we don't use jq here because that's not available in minimal.)
+# bootupd >= 0.4.0 records components in a structured "versions" array;
+# older versions use RPM NEVRAs in the "version" string.
+f=/usr/lib/bootupd/updates/EFI.json
+grep -q 'grub2-.*,shim-' "$f" || \
+  { grep -q '"name":"grub2"' "$f" && grep -q '"name":"shim"' "$f"; }

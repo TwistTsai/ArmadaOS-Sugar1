@@ -1,0 +1,24 @@
+set -eu
+umask 022
+# SD installer only. The upstream session controller defaults to Steam.
+install -d -m755 /etc/sddm.conf.d
+cat > /etc/sddm.conf.d/zzzz-sugar1-installer.conf <<'SDDM'
+[Autologin]
+User=armada
+Session=plasma.desktop
+Relogin=false
+SDDM
+h=/var/home/armada
+install -d -o 1000 -g 1000 "$h/Desktop" "$h/.config/autostart"
+cat >/run/sugar1-installer/install.desktop <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Sugar 1 - Install ArmadaOS
+Name[zh_CN]=Sugar 1 内置双系统安装与重装
+Icon=drive-harddisk
+Exec=/usr/bin/konsole --hold -e /usr/bin/bash /run/sugar1-installer/start
+Terminal=false
+DESKTOP
+for dest in Desktop .config/autostart; do
+    install -o 1000 -g 1000 -m755 /run/sugar1-installer/install.desktop "$h/$dest/sugar1-install.desktop"
+done

@@ -1,0 +1,113 @@
+export interface LaunchSpec {
+  name: string;
+  exe: string;
+  startDir: string;
+  launchOptions: string;
+  compatTool?: string;
+  controllerTemplate?: string;
+}
+
+// Catalog text: a plain string, or one per UI language with "en" present.
+export type CatalogText = string | Record<string, string>;
+
+export interface CatalogApp {
+  id: string;
+  name: string;
+  summary: string;
+  category: string;
+  icon: string;
+  note: string;
+  // Empty when installing asks nothing.
+  confirmation: string;
+  installType: "flatpak" | "appimage" | "deckyplugin" | "compattool" | "turnip" | "system" | "android" | "";
+  imported: boolean;
+  canInstall?: boolean;
+  retired?: boolean;
+  desktopOnly: boolean;
+  removable: boolean;
+  // Another release can be installed over the current one.
+  switchVersion?: boolean;
+  // The app has config templates it can restore.
+  hasConfig?: boolean;
+  launch: LaunchSpec | null;
+}
+
+type AppText = "name" | "summary" | "confirmation";
+export type CatalogAppData = Omit<CatalogApp, AppText> & Record<AppText, CatalogText>;
+
+export interface CatalogCategory {
+  id: string;
+  // Empty for the Store's own "other" section.
+  name: CatalogText;
+  // The section icon as an SVG data: URI, or empty when there is none.
+  icon: string;
+}
+
+export interface Catalog {
+  apps: CatalogApp[];
+  categories: CatalogCategory[];
+  // Shown above the sections, for a plugin that can't act on this image.
+  notice?: string;
+  home?: string;
+  revision?: string;
+}
+
+export type CatalogData = Omit<Catalog, "apps"> & { apps: CatalogAppData[] };
+
+export interface Job {
+  appId: string;
+  action: "install" | "uninstall" | "replace";
+  phase: string;
+  percent: number | null;
+  error: string;
+}
+
+export interface Conflict {
+  type: "flatpak" | "appimage";
+  ref?: string;
+  filename?: string;
+}
+
+export interface InstalledInfo {
+  installed: boolean;
+  version?: string;
+  // When the installed release asset was uploaded.
+  date?: string;
+  // The user switched to this release; Update All leaves it alone.
+  pinned?: boolean;
+  conflicts?: Conflict[];
+}
+
+export interface Release {
+  tag: string;
+  // The tag as the Store shows versions.
+  version: string;
+  stamp?: string;
+}
+
+export interface Update {
+  latest: string;
+  date?: string;
+}
+
+export type Updates = Record<string, Update>;
+
+export interface Status {
+  catalogRevision?: string;
+  jobs: Job[];
+  installed: Record<string, InstalledInfo>;
+  shortcuts: Record<string, number>;
+  pending: string[];
+  updates?: Updates;
+  // The newer release each pinned app is held back from.
+  pinned?: Updates;
+  // Empty until the first check.
+  updateCheck?: "" | "checking" | "done" | "incomplete";
+  // Updated plugins, by Decky name, still running their old code.
+  reload?: string[];
+}
+
+export interface AndroidPage {
+  kind: "bundle" | "cluster";
+  url: string;
+}

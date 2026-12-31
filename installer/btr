@@ -1,0 +1,4 @@
+#!/bin/bash
+t=$TOOLS/btrfs-root
+export LD_LIBRARY_PATH="$t/lib/$(uname -m)-linux-gnu:$t/usr/lib/$(uname -m)-linux-gnu"
+exec "$t/bin/btrfs" "$@"

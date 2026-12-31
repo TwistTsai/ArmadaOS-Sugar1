@@ -1,0 +1,12 @@
+#!/bin/bash
+set -xeuo pipefail
+
+# Shipped in minimal, so every tier inherits it. ca-certificates is a hard
+# dependency of openssl-libs, so the tool is present in every tier too.
+test -x /usr/bin/update-ca-trust
+# This static unit is pulled in by a vendor .wants link. is-enabled reports
+# "static" even with that link, so check that the target resolves to the unit.
+unit=/usr/lib/systemd/system/atomic-update-ca-trust.service
+wanted=/usr/lib/systemd/system/sysinit.target.wants/atomic-update-ca-trust.service
+test -L "$wanted"
+test "$unit" -ef "$wanted"

@@ -1,0 +1,19 @@
+#!/bin/bash
+set -uo pipefail
+
+rgb=${ARMADA_RGB:-/usr/bin/armada-rgb}
+
+[[ "${2:-}" == suspend ]] || exit 0
+case "${1:-}" in
+    pre) action=sleep ;;
+    post) action=wake ;;
+    *) exit 0 ;;
+esac
+
+# The watcher follows the screen as it dims and would turn the light back on.
+watcher=armada-rgb-brightness-watch.service
+[[ "$action" == sleep ]] && systemctl stop "$watcher"
+timeout 5 "$rgb" "$action" ||
+    printf 'armada-rgb-sleep: armada-rgb %s failed\n' "$action" >&2
+[[ "$action" == wake ]] && systemctl start --no-block "$watcher"
+exit 0

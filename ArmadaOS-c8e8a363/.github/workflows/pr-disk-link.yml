@@ -1,0 +1,35 @@
+---
+name: PR disk image link
+
+# Adds the disk image produced by PRs to the PR's build comment for quick validation testing.
+on:
+  workflow_run:
+    workflows: ["PR"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  comment:
+    name: Link disk image
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: pr-image-comment-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out the comment script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Post the link
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: bash .github/scripts/pr-image-comment.sh

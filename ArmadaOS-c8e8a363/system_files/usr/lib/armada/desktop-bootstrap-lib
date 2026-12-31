@@ -1,0 +1,46 @@
+#!/usr/bin/bash
+# Marker-state helpers for desktop-bootstrap.
+#
+# Inputs are the device-env globals plus display_connector and
+# panel_orientation. The state function exports marker paths, expected
+# signatures, desired display values, and completion flags to its caller.
+
+armada_write_marker() {
+    local path="$1" signature="$2"
+
+    (printf '%s\n' "${signature}" > "${path}") 2>/dev/null
+}
+
+armada_marker_is_current() {
+    local path="$1" signature="$2"
+
+    [[ -r "${path}" && "$(<"${path}")" == "${signature}" ]]
+}
+
+armada_desktop_bootstrap_state() {
+    local config_dir="$1"
+
+    case "${panel_orientation:-normal}" in
+        left|right|inverted|normal) rotation_value="${panel_orientation}" ;;
+        *) rotation_value=normal ;;
+    esac
+    desktop_scale="$(armada_plasma_scale "${display_connector}")"
+    secondary_scale=
+    if [[ -n "${ARMADA_SECONDARY_CONNECTOR:-}" ]]; then
+        secondary_scale="$(armada_plasma_scale "${ARMADA_SECONDARY_CONNECTOR}")"
+    fi
+
+    rotation_done="${config_dir}/desktop-rotation.done"
+    scale_done="${config_dir}/desktop-scale.done"
+    dual_done="${config_dir}/desktop-dual-screen.done"
+
+    rotation_signature="v1|${ARMADA_DEVICE_ID:-unknown}|${display_connector}|${rotation_value}"
+    scale_signature="v1|${ARMADA_DEVICE_ID:-unknown}|${display_connector}|${desktop_scale}${secondary_scale:+|${secondary_scale}}"
+    dual_signature="v1|${ARMADA_DEVICE_ID:-unknown}|${display_connector}|${ARMADA_SECONDARY_CONNECTOR:-}|${ARMADA_PRIMARY_TOUCHSCREEN:-}|${ARMADA_SECONDARY_TOUCHSCREEN:-}|${rotation_value}|${desktop_scale}${secondary_scale:+|${secondary_scale}}"
+    rotation_complete=0
+    scale_complete=0
+    dual_complete=0
+    ! armada_marker_is_current "${rotation_done}" "${rotation_signature}" || rotation_complete=1
+    ! armada_marker_is_current "${scale_done}" "${scale_signature}" || scale_complete=1
+    ! armada_marker_is_current "${dual_done}" "${dual_signature}" || dual_complete=1
+}
