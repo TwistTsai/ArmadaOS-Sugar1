@@ -43,33 +43,31 @@
 
 ## 构建
 
-使用普通用户在 Linux 文件系统中生成镜像。先阅读[本地环境、依赖与验证说明](source/README.md)。本仓库仅提供本地构建入口。
-
-**从源码构建**使用 ARM64 Linux、Podman、Node.js 22、npm 10、Python 3.12+ 及 btrfs-progs 6.17+。建议预留 120 GiB。此路径会下载 Fedora ARM64 和部分上游组件。脚本在组装时提示设置本地账户密码。原生 ARM64 全流程仍待验证。
+在 Ubuntu 24.04 x86_64 或 WSL2 上配置[构建环境](source/README.md#安装依赖)后，使用普通用户在 Linux 文件系统内操作。建议至少预留 120 GiB。首次构建需联网下载公开依赖，无需旧镜像、私有仓库、开发者的本地归档或 Fedora AMD64 容器。
 
 ```bash
-git clone https://github.com/TwistTsai/ArmadaOS-Sugar1.git
+git clone --depth=1 https://github.com/TwistTsai/ArmadaOS-Sugar1.git
 cd ArmadaOS-Sugar1
-./build-local.sh installer
-make clean
-./build-local.sh sd
+./build-local.sh both
 ```
 
-**使用已有归档组装**适用于 Ubuntu 24.04 x86_64 或 WSL2。需要另有对应版本的本地输入目录，仓库未包含 OCI 镜像。两条路径均无需 Fedora AMD64 容器。
+按提示设置本地账户密码。参数 `both` 共用一次内核和系统编译。只需安装卡时使用 `./build-local.sh installer`，只需直启卡时使用 `./build-local.sh sd`。输出目录为 `out/`，脚本会自动校验两种镜像。同名成品存在时脚本会停止，请先移走旧镜像和对应的 .sha256 文件。
 
-```bash
-inputs="$HOME/codexworks/sugar1-inputs/c8e8a363"
-./build-local.sh installer "$inputs"
-make clean
-./build-local.sh sd "$inputs"
-```
+软件仓库和基础镜像标签会变化，构建目标是同一版 Sugar 1 适配，不能保证镜像逐字节相同。详见[上游输入和验证记录](source/README.md)。
 
-只需一种镜像时，运行对应命令即可。切换目标前执行 `make clean`。成品和校验文件保留在 `out/`。同名成品存在时脚本会停止，先将其移出输出目录。
+## 二次开发
 
-```bash
-(cd out && sha256sum -c armada-sugar1-0.1.1-installer.img.sha256)
-(cd out && sha256sum -c armada-sugar1-0.1.1-sd.img.sha256)
-```
+| 修改目标 | 入口 |
+| --- | --- |
+| Decky 控制页面与插件后端 | [Armada Sugar Control](Armada-Sugar-Control-862d942a/)，单独构建用 `make plugin` |
+| 性能策略、风扇和控制接口 | [runtime](runtime/) 和 [overlay/etc/armada](overlay/etc/armada/) |
+| 手柄、触摸、休眠与设备树 | [drivers](drivers/) 和 [设备内核工程](source/files/packages/kernel/) |
+| 屏幕布局、桌面、硬件服务 | [overlay](overlay/) |
+| 音频与麦克风 | [audio](audio/) |
+| 安装向导和分区 | [installer](installer/) |
+| 系统组装与上游替换 | [source](source/)，可运行 `make source-check` 校验源码和插件 |
+
+克隆后可直接修改上述源码，不需要 Git LFS、子模块初始化或解密密钥。Linux 源码采用 XZ 分卷，硬件固件以 Zstandard 压缩。部分固件、厂商签名文件及上游预编译依赖为二进制，仓库不包含厂商私钥或全部二进制的原始源码。
 
 ## 工程目录与来源
 

@@ -23,12 +23,42 @@ source-tree: plugin
 	python3 source/prepare.py
 source-check: source-tree
 	bash source/check.sh
-kernel: source-tree
-	podman build --arch arm64 -f source/KernelContainerfile -t localhost/sugar1-kbuild-arm64:45 source
-	podman run --rm --arch arm64 -v "$(CURDIR):/project" -w /project localhost/sugar1-kbuild-arm64:45 bash source/kernel.sh
-source-system: kernel source-check
+	python3 source/rootfs.py --check
+HOST_ARCH := $(shell uname -m)
+.PHONY: builder source-base assemble-installer assemble-sd
+ifeq ($(HOST_ARCH),x86_64)
+BUILDER := localhost/sugar1-cross:45
+BUILDER_ARCH := amd64
+CONTAINERFILE := source/CrossContainerfile
+CROSS := aarch64-linux-gnu-
+source-base: source-tree builder
+	podman unshare bash source/base.sh
+else ifeq ($(HOST_ARCH),aarch64)
+BUILDER := localhost/sugar1-kbuild-arm64:45
+BUILDER_ARCH := arm64
+CONTAINERFILE := source/KernelContainerfile
+source-base: source-tree
+else
+$(error Supported build hosts are x86_64 and aarch64)
+endif
+builder:
+	podman build --network host --layers --arch $(BUILDER_ARCH) -f $(CONTAINERFILE) -t $(BUILDER) source
+kernel: source-tree builder
+	podman run --rm --network none --arch $(BUILDER_ARCH) -e CROSS_COMPILE=$(CROSS) -v "$(CURDIR):/project" -w /project $(BUILDER) bash source/kernel.sh
+.PHONY: source-packages
+source-packages:
+	python3 source/packages.py
+source-system: source-packages kernel source-base source-check
 	bash upstream/tools.sh "$(CURDIR)/.work/tools"
 	bash source/system.sh
+assemble-installer:
+	bash source/image.sh
+assemble-sd:
+	SUGAR_SD_ONLY=1 bash source/image.sh
+.PHONY: clean-image
+clean-image:
+	@test ! -L .work
+	@for dir in .work/native-inputs .work/work; do if test -d "$$dir"; then podman unshare find "$$dir" -xdev -depth -delete; fi; done
 clean:
 	@test ! -L .work
 	@if test -d .work; then podman unshare find .work -xdev -depth -delete; fi

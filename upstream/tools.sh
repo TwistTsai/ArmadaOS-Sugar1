@@ -1,5 +1,8 @@
 #!/bin/bash
 set -euo pipefail
+if [[ $(uname -m) == x86_64 ]] && [[ $(. /etc/os-release; echo "$ID:$VERSION_ID") == ubuntu:24.04 ]]; then
+    exec bash source/noble-tools.sh "$1"
+fi
 dest=$(realpath -m "$1")
 mkdir -p "$dest"
 for name in btrfs-root sd-btrfs dtc-root fakeroot-root deb-mtools/root zstd-root; do

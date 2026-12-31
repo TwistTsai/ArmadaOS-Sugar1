@@ -12,7 +12,7 @@ test "$VERSION" = 7.4
 key=$(
     {
         (cd .work/src && packages/package-hash.sh kernel)
-        gcc -v 2>&1
+        "${CROSS_COMPILE:-}gcc" -v 2>&1
         sha256sum source/kernel.sh source/modules.sh drivers/{Makefile,*.c}
         printf '%s\n' "${KCFLAGS:-}" "${KBUILD_BUILD_TIMESTAMP:-}"
     } | sha256sum | cut -d' ' -f1

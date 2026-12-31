@@ -1,28 +1,57 @@
 #!/bin/bash
 set -euo pipefail
+umask 022
 cd "$(dirname "$0")"
 case "${1:-}" in
-    installer) target=image ;;
-    sd) target=source-sd ;;
-    *) echo "Usage: $0 installer|sd [input-directory]" >&2; exit 2 ;;
+    installer|sd) targets=("$1") ;;
+    both) targets=(installer sd) ;;
+    *) echo "Usage: $0 installer|sd|both [existing-input-directory]" >&2; exit 2 ;;
 esac
 test "$#" -le 2
-if [[ -e "out/armada-sugar1-0.1.1-$1.img" ]]; then
-    echo "Move the existing $1 image and checksum out of out/ first." >&2
-    exit 1
-fi
+for target in "${targets[@]}"; do
+    img=out/armada-sugar1-0.1.1-$target.img
+    if [[ -e $img || -e $img.sha256 ]]; then
+        echo "Move $img and its checksum before rebuilding." >&2
+        exit 1
+    fi
+done
 if [[ -e .work/native-inputs || -e .work/work ]]; then
-    echo "Previous build found. Save logs and run make clean before rebuilding." >&2
+    echo "Save the previous logs and run make clean-image first." >&2
     exit 1
 fi
 unset SUGAR_SD_ONLY SUGAR_LOCAL_SYSTEM
 unshare -Urm true
 podman unshare true
 if [[ $# == 2 ]]; then
-    export SUGAR_INPUTS=$(realpath "$2")
-    [[ $(uname -m) == x86_64 ]] || { echo "Archived host tools require x86_64" >&2; exit 1; }
-    target=local-$target
-else
-    bash upstream/tools.sh "$PWD/.work/tools"
+    [[ $1 != both && $(uname -m) == x86_64 ]] || { echo "Archive mode requires one target and x86_64." >&2; exit 1; }
+    SUGAR_INPUTS=$(realpath "$2")
+    export SUGAR_INPUTS
+    if [[ $1 == sd ]]; then exec make local-sd; else exec make local-image; fi
 fi
-exec make "$target"
+for cmd in git podman make openssl systemd-hwdb python3 node npm cpio ostree zstd; do
+    command -v "$cmd" >/dev/null || { echo "Missing $cmd. See source/README.md." >&2; exit 1; }
+done
+if ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'; then
+    npm install --no-audit --no-fund --prefix "$PWD/.cache/node" node@22.24.0 npm@10.9.4
+    export PATH="$PWD/.cache/node/node_modules/.bin:$PATH"
+fi
+node --version
+npm --version
+python3 -c 'import sys; assert sys.version_info >= (3,12)'
+if [[ $(uname -m) == x86_64 ]]; then
+    grep -q '^flags:.*F' /proc/sys/fs/binfmt_misc/qemu-aarch64 ||
+        { echo 'Enable qemu-aarch64 binfmt with the F flag.' >&2; exit 1; }
+fi
+bash upstream/tools.sh "$PWD/.work/tools"
+if [[ -z ${SUGAR_PASSWORD_HASH_FILE:-} ]]; then
+    SUGAR_PASSWORD_HASH_FILE=$(mktemp)
+    trap 'rm -f -- "$SUGAR_PASSWORD_HASH_FILE"' EXIT
+    export SUGAR_PASSWORD_HASH_FILE
+    python3 source/password.py --create > "$SUGAR_PASSWORD_HASH_FILE"
+fi
+python3 source/password.py --check
+make -j2 source-system
+for target in "${targets[@]}"; do
+    if [[ $target != "${targets[0]}" ]]; then make clean-image; fi
+    make "assemble-$target"
+done

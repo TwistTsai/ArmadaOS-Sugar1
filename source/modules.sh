@@ -6,7 +6,7 @@ test -s "$tree/Module.symvers"
 test -s "$tree/arch/arm64/boot/dts/qcom/sm8650-onexsugar-sugar1.dtb"
 mkdir -p .work/source-modules .work/kernel-out/modules
 cp drivers/{Makefile,*.c} .work/source-modules/
-make -C "$tree" ARCH=arm64 M="$PWD/.work/source-modules" modules
+make -C "$tree" ARCH=arm64 CROSS_COMPILE="${CROSS_COMPILE:-}" M="$PWD/.work/source-modules" modules
 for name in xpad hid-oxp sugar1_touch; do
     file=.work/source-modules/$name.ko
     readelf -h "$file" | grep -q AArch64

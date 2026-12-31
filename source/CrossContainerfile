@@ -1,0 +1,5 @@
+FROM docker.io/library/debian:sid-slim
+RUN apt-get -o Acquire::Retries=4 update && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=4 install -y --no-install-recommends \
+    build-essential gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross bc bison flex libssl-dev libelf-dev pahole \
+    zstd xz-utils cpio patch ca-certificates curl perl python3 gawk hostname ccache kmod rustc rust-src bindgen clang libclang-dev git \
+    dnf5 rpm && apt-get clean

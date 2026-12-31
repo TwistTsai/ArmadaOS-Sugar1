@@ -1,9 +1,14 @@
 """Use the upstream arm64 package graph with locally compiled Decky bundles."""
 from pathlib import Path
+import argparse
 import os
+import platform
 import subprocess as sp
 import tempfile
 
+parser = argparse.ArgumentParser()
+parser.add_argument('--check', action='store_true')
+check = parser.parse_args().check
 src = Path(__file__).resolve().parents[1] / '.work/src'
 os.chdir(src)
 plugins = ['armada-control', 'armada-store', 'armada-emulation']
@@ -19,33 +24,58 @@ if recipe.count(lint) != 1:
 args = ['podman', 'build', '--network=host', '--platform', 'linux/arm64',
         '--pull=missing', '--target', 'armada-rootfs', '-t', 'localhost/armada-sugar1:dev']
 base = os.getenv('FEDORA_BOOTC', 'quay.io/fedora/fedora-bootc:45')
+cross = platform.machine() == 'x86_64'
+if cross:
+    base = 'localhost/sugar1-native-base:45'
+    # QEMU user mode in Ubuntu 24.04 lacks openat2. Keep other lint failures fatal.
+    recipe = recipe.replace(lint, """RUN bootc container lint >/tmp/bootc-lint 2>&1 || { cat /tmp/bootc-lint >&2; grep -Fxq 'error: Linting: Function not implemented (os error 38)' /tmp/bootc-lint || exit 1; echo 'QEMU lacks openat2, bootc lint incomplete' >&2; }; cat /tmp/bootc-lint; rm /tmp/bootc-lint""")
 args.extend(['--build-arg', f'BASE_IMAGE={base}'])
-lockfile = Path(__file__).with_name('components.lock')
+lockfile = src.parents[1] / 'source/components.lock'
 locked = dict(row.split() for row in lockfile.read_text().splitlines())
+refs = {line.split()[1] for line in recipe.splitlines()
+        if line.startswith('ARG ') and line.endswith('_REF')}
+count = len(refs)
 for script in sorted(Path('packages').glob('*/build.sh')):
     package = script.parent.name
     if (script.parent / 'RELEASE.env').exists():
         continue
     key = package.upper().replace('-', '_') + '_REF'
-    if f'ARG {key}\n' not in recipe:
-        raise ValueError(package)
+    refs.remove(key)
     digest = sp.check_output(['packages/package-hash.sh', package], text=True).strip()
     if locked.pop(package) != digest:
         raise ValueError(f'Component source changed: {package} ({digest})')
-    ref = f'localhost/armada/pkg/{package}:{digest}'
-    if sp.run(['podman', 'image', 'exists', ref]).returncode:
-        if package == 'kernel':
-            raise ValueError('Local kernel package missing')
+    if package == 'kernel':
+        ref = f'localhost/armada/pkg/kernel:{digest}'
+    else:
         ref = f'ghcr.io/armada-os/armada/pkg/{package}:{digest}'
     args.extend(['--build-arg', f'{key}={ref}'])
-if locked or len([line for line in recipe.splitlines() if line.startswith("ARG ") and line.endswith("_REF")]) != args.count("--build-arg") - 1:
+if locked or refs:
     raise ValueError('Package graph mismatch')
+if check:
+    for plugin in plugins:
+        if not (Path('decky') / plugin / 'dist/index.js').is_file():
+            raise ValueError(f'Missing bundle for {plugin}')
+    print(f'Checked {count} component hashes and {len(plugins)} plugin bundles')
+    raise SystemExit(0)
 version = "20261229.c8e8a36"
 with tempfile.TemporaryDirectory(dir=src.parent) as tmp:
     ctx = Path(tmp)
     (ctx / 'Containerfile').write_text(recipe)
     for name in ('system_files', 'build_files', 'decky'):
         sp.run(['cp', '-a', '--reflink=auto', name, ctx], check=True)
+    if cross:
+        script = ctx / 'build_files/build.sh'
+        script.write_text(script.read_text().replace('run_step ./10-base-packages.sh\n', ''))
+        for name in ('20-install-kernel.sh', '30-install-steam-session.sh'):
+            step = script.parent / name
+            lines = step.read_text().splitlines()
+            for i, line in enumerate(lines):
+                if line.startswith('tar '):
+                    archive, dest = line.split()[-3::2]
+                    lines[i] = (f"zstd -dc {archive} | python3 -c 'import tarfile,sys; "
+                                f'tarfile.open(fileobj=sys.stdin.buffer, mode="r|").extractall(sys.argv[1], filter="fully_trusted")'
+                                f"' {dest}")
+            step.write_text('\n'.join(lines) + '\n')
     for plugin in plugins:
         dist = ctx / 'native-dist' / plugin
         dist.mkdir(parents=True)
