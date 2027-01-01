@@ -24,6 +24,7 @@ dnf5() {
     command dnf5 --installroot=/target --forcearch=aarch64 --releasever=45 --setopt=max_parallel_downloads=8 --setopt=keepcache=True "$@"
 }
 sed "s|/etc/flatpak|/target/etc/flatpak|g" /base >/tmp/base.sh
+export SUGAR_INSTALLROOT=/target
 source /tmp/base.sh
 rpm --root /target -qa --qf "%{ARCH}\n" | sort | uniq -c
 test -z "$(rpm --root /target -qa --qf "%{NAME} %{ARCH}\n" | grep -Ev " (noarch|aarch64)$|^gpg-pubkey " || :)"
