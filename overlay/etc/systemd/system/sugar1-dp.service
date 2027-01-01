@@ -1,0 +1,9 @@
+[Unit]
+Description=Recover from a stalled Sugar 1 DisplayPort link on session start
+ConditionPathExists=/run/user/1000/sugar1-reserve
+ConditionPathExists=/sys/kernel/debug/clk/disp_cc_mdss_dptx0_link_clk/clk_enable_count
+
+[Service]
+Type=oneshot
+TimeoutStartSec=infinity
+ExecStart=/usr/bin/bash /etc/armada/sugar1-dp

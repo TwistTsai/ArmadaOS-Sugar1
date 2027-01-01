@@ -1,0 +1,57 @@
+"""systemd condition: only restart an active loader for a stable, missing UI."""
+import json
+import re
+import time
+import urllib.request
+from pathlib import Path
+
+import websocket
+
+SESSION = Path("/run/user/1000/sugar1-reserve")
+BASE = "127.0.0.1:8080"
+
+
+def probe():
+    client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with client.open(f"http://{BASE}/json", timeout=2) as response:
+        tabs = json.load(response)
+    for tab in tabs:
+        if tab.get("title") != "SharedJSContext" or not tab.get("url", "").startswith("https://steamloopback.host/"):
+            continue
+        key = tab["id"]
+        if not re.fullmatch("[a-zA-Z0-9-]+", key):
+            continue
+        ws = websocket.create_connection(f"ws://{BASE}/devtools/page/{key}",
+                                         timeout=2, suppress_origin=True, redirect_limit=0)
+        try:
+            expr = "document.readyState !== 'complete' ? null : !(window.deckyHasLoaded && window.DeckyPluginLoader)"
+            ws.send(json.dumps(dict(id=1, method="Runtime.evaluate", params={"expression": expr})))
+            return key, json.loads(ws.recv())["result"]["result"]["value"]
+        finally:
+            ws.close()
+    return None, None
+
+
+def missing():
+    deadline = time.monotonic() + 120
+    previous = None
+    count = 0
+    while time.monotonic() < deadline:
+        time.sleep(5)
+        if not SESSION.exists():
+            break
+        try:
+            key, absent = probe()
+        except (OSError, ValueError, KeyError, TypeError, websocket.WebSocketException):
+            key, absent = None, None
+        if absent is False:
+            break
+        count = (count + 1 if key == previous else 1) if absent is True else 0
+        previous = key
+        if count >= 5 and SESSION.exists():
+            return True
+    return False
+
+
+if __name__ == "__main__":
+    raise SystemExit(0 if missing() else 1)

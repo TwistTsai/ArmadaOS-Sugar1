@@ -17,6 +17,10 @@ END = BAT / 'charge_control_end_threshold'
 STATE = Path('/var/lib/armada/sugar1-hw')
 RUN = Path('/run/armada/sugar1-hw')
 BYPASS = RUN / 'restore-current'
+RESTORING = RUN / 'restore-pending'
+# Sugar 1's fourth Android thermal mitigation level is 100 mA.
+BYPASS_UA = 100_000
+RESTORE_TRIES = 3
 GAIN = STATE / 'haptic'
 CHASSIS_PREF = STATE / 'chassis-only'
 CHASSIS_MODE = Path('/sys/module/xpad/parameters/sugar1_chassis_only')
@@ -53,29 +57,83 @@ def checked(path, value):
         time.sleep(.15)
 
 
-def bypass(on):
-    if on:
-        if number(USB/'online') != 1 or number(BAT/'capacity') < 25:
-            raise ValueError('Connect USB power and charge to at least 25%')
-        if BYPASS.exists() and number(CURRENT) == 0:
-            return
-        current = number(CURRENT)
-        if not 0 < current <= number(BAT/'constant_charge_current_max'):
-            raise RuntimeError('No valid charging current to restore')
-        save(BYPASS, current)
-        try:
-            checked(CURRENT, 0)
-        except Exception:
-            checked(CURRENT, current)
-            BYPASS.unlink()
-            raise
-    elif BYPASS.exists():
-        if number(CURRENT) == 0:
-            limit = min(number(BYPASS), number(BAT/'constant_charge_current_max'))
-            if limit <= 0:
-                raise RuntimeError('Waiting for charger limit')
-            checked(CURRENT, limit)
+def restore_charge(retry=False):
+    if not BYPASS.exists():
+        return
+    attempts = optional(RESTORING) or 0
+    if not retry:
+        attempts = 0
+        save(RESTORING, attempts)
+    online = read(USB/'online') == '1'
+    if not online and retry:
+        if attempts:
+            save(RESTORING, 0)
+        return
+    current = optional(CURRENT)
+    maximum = optional(BAT/'constant_charge_current_max')
+    saved = optional(BYPASS)
+    if current is None or not maximum or not saved:
+        return
+    target = min(saved, maximum)
+    if target <= BYPASS_UA:
+        return
+    status = read(BAT/'status')
+    measured = optional(BAT/'current_now')
+    charging = status == 'Charging' and measured is not None and measured > 0
+    pct, start = optional(BAT/'capacity'), optional(START)
+    held = status == 'Full' or (pct is not None and start is not None and 50 <= start <= pct <= 100)
+    if current > BYPASS_UA and (charging or held) and online and retry:
         BYPASS.unlink()
+        RESTORING.unlink(missing_ok=True)
+        print(f'Sugar 1: restored charge policy, {status}, {measured} uA', flush=True)
+        return
+    if attempts >= RESTORE_TRIES:
+        return
+    # Only undo a limit imposed by this service, including the old zero setting.
+    if current in (0, BYPASS_UA):
+        if read(BAT/'health') not in ('', 'Good', 'Unknown'):
+            return
+        save(RESTORING, attempts + 1)
+        try:
+            checked(CURRENT, target)
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f'Sugar 1: charge restoration pending: {exc}', flush=True)
+    elif online:
+        save(RESTORING, attempts + 1)
+    if attempts + 1 == RESTORE_TRIES and online:
+        print(f'Sugar 1: charge check: previous limit={current}, target={target}, '
+              f'status={status}, current={measured}, capacity={pct}, start={start}', flush=True)
+
+
+def bypass(on):
+    if not on:
+        restore_charge()
+        return
+    if number(USB/'online') != 1 or number(BAT/'capacity') < 25:
+        raise ValueError('Connect USB power and charge to at least 25%')
+    if BYPASS.exists():
+        if RESTORING.exists():
+            raise RuntimeError('Waiting for charging recovery')
+        return
+    current = number(CURRENT)
+    if not BYPASS_UA < current <= number(BAT/'constant_charge_current_max'):
+        raise RuntimeError('No valid charging current to restore')
+    save(BYPASS, current)
+    try:
+        checked(CURRENT, BYPASS_UA)
+    except Exception:
+        restore_charge()
+        raise
+
+
+def check_bypass():
+    if not BYPASS.exists():
+        return
+    if RESTORING.exists():
+        restore_charge(retry=True)
+    elif (read(USB/'online') != '1' or number(BAT/'capacity') <= 20
+          or optional(CURRENT) != BYPASS_UA):
+        restore_charge()
 
 
 def charge_limit(value):
@@ -317,11 +375,13 @@ def status():
     modes = MODE.read_text().split()
     current, temp, _ = profile()
     online, limit, pct = number(USB/'online') == 1, number(END), number(BAT/'capacity')
-    bypassed = BYPASS.exists() and number(CURRENT) == 0
+    restoring = BYPASS.exists() and RESTORING.exists()
+    bypassed = BYPASS.exists() and not restoring and optional(CURRENT) == BYPASS_UA
     return dict(battery=battery_info(online, limit, pct, bypassed), deep='[deep]' in modes, canDeep='deep' in MODE.read_text(),
                 sleepGroup=sleep_group(STATE/'last-sleep-group'),
                 lastSleep=read(STATE/'last-sleep'), longSleep=read(STATE/'last-long-sleep'), limit=limit, start=number(START),
-                bypass=bypassed, online=online,
+                bypass=bypassed, online=online, restoring=restoring,
+                restoreDelayed=restoring and (optional(RESTORING) or 0) >= RESTORE_TRIES,
                 percent=pct, batteryTemp=number(BAT/'temp')/10,
                 chassisOnlySupported=CHASSIS_MODE.exists(), chassisOnly=read(CHASSIS_MODE)=='Y',
                 haptic=int(read(GAIN,'100')), motor=bool(motor()), mirror=(STATE/'mirror').exists(), auto=AUTO.exists(),
@@ -424,8 +484,7 @@ def execute(key, value=None):
             if group and (time.clock_gettime(time.CLOCK_BOOTTIME)-group['end'] > 1200
                           or read(USB/'online') == '1'):
                 (RUN/'sleep-group').unlink(missing_ok=True)
-            if BYPASS.exists() and (read(USB/'online')!='1' or number(BAT/'capacity')<=20 or number(CURRENT)!=0):
-                bypass(False)
+            check_bypass()
             adaptive()
         elif key=='pre':
             # Armada suspend-dispatch writes s2idle just before systemd-sleep.

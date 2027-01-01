@@ -98,7 +98,7 @@ cp -a "$REPO_ROOT/firmware" sugar-firmware
 ''' + marker))
     with (kernel / 'config/armada-kernel.config.overrides').open('a') as f:
         f.write('\nCONFIG_EXTRA_FIRMWARE="qcom/sm8650/adsp.mbn qcom/sm8650/adsp_dtb.mbn"\n'
-                'CONFIG_EXTRA_FIRMWARE_DIR="sugar-firmware"\n')
+                'CONFIG_EXTRA_FIRMWARE_DIR="sugar-firmware"\nCONFIG_TYPEC_MUX_GPIO_SBU=y\n')
 
 
 with tempfile.TemporaryDirectory(dir=work) as tmp:

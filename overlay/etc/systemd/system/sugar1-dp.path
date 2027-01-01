@@ -1,0 +1,8 @@
+[Unit]
+Description=Check Sugar 1 DisplayPort clock on Gamescope startup
+
+[Path]
+PathModified=/run/user/1000/sugar1-reserve
+
+[Install]
+WantedBy=multi-user.target

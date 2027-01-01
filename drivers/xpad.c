@@ -771,6 +771,7 @@ struct usb_xpad {
 #endif
 
 	bool sugar1;
+	bool sugar1_native_guide;
 	struct kernfs_node *rumble_node;
 	u32 rumble_level;
 	char phys[64];			/* physical device path */
@@ -917,7 +918,13 @@ static void xpad360_process_packet(struct usb_xpad *xpad, struct input_dev *dev,
 	input_report_key(dev, BTN_Y,	data[3] & BIT(7 ^ xpad->sugar1));
 	input_report_key(dev, BTN_TL,	data[3] & BIT(0));
 	input_report_key(dev, BTN_TR,	data[3] & BIT(1));
-	input_report_key(dev, BTN_MODE,	data[3] & BIT(2));
+	/* Sugar 1's heart key injects BTN_MODE from a separate HID interface.
+	 * Repeating the idle USB bit would release it on the next report.
+	 */
+	if (!xpad->sugar1 || xpad->sugar1_native_guide != !!(data[3] & BIT(2))) {
+		xpad->sugar1_native_guide = !!(data[3] & BIT(2));
+		input_report_key(dev, BTN_MODE, data[3] & BIT(2));
+	}
 
 	if (!(xpad->mapping & MAP_STICKS_TO_NULL)) {
 		/* left stick */

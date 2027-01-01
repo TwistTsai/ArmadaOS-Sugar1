@@ -1,0 +1,8 @@
+[Unit]
+Description=Check Decky on Gamescope session changes
+
+[Path]
+PathModified=/run/user/1000/sugar1-reserve
+
+[Install]
+WantedBy=multi-user.target

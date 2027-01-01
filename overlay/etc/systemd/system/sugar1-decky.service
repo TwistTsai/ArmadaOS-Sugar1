@@ -1,0 +1,11 @@
+[Unit]
+Description=Recover Decky if the Steam frontend stayed unloaded
+ConditionPathExists=/run/user/1000/sugar1-reserve
+After=plugin_loader.service
+
+[Service]
+Type=oneshot
+User=armada
+TimeoutStartSec=150
+ExecCondition=/usr/bin/python3 -I /etc/armada/sugar1-decky
+ExecStart=+/usr/bin/systemctl try-restart plugin_loader.service

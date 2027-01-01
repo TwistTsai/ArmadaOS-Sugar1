@@ -75,6 +75,15 @@ export function Sugar1Hardware({ performanceOnly = false, controller, gyro, suga
         value={!!state.chassisOnly} disabled={busy || !state.mirror} onChange={v => update("chassisOnly", v)} />}
     </PanelSection>}
   </>;
+  function chargingStatus(hw: Hardware) {
+    if (hw.bypass) return text("旁路限流 100 mA", "Bypass limit 100 mA");
+    if (hw.restoreDelayed) return text("尚未确认充电", "Charging unconfirmed");
+    if (hw.restoring) return text("正在恢复充电", "Restoring charging");
+    if (hw.battery?.status === "Charging" && (hw.battery.ma ?? 0) > 0) return text("充电中", "Charging");
+    if (hw.battery?.status === "Full") return text("已充满", "Full");
+    if (hw.start >= 50 && hw.percent >= hw.start) return text("等待起充阈值", "Above charge start threshold");
+    return text("未充电", "Not charging");
+  }
   return <PanelSection title={t("navigation.hardware")}>
     {error && <SupportingText className="armada-note-error">{error}</SupportingText>}
     {state && <>
@@ -84,15 +93,18 @@ export function Sugar1Hardware({ performanceOnly = false, controller, gyro, suga
         onChange={v => update("limit",Number(v))} />
       <ToggleRow label={text("旁路供电", "Bypass charging")}
         description={text("接入 USB 且电量至少 25% 时可开启。拔线、休眠或电量降至 20% 自动退出。", "Requires USB and 25% battery. Ends on unplug, sleep or 20% battery.")}
-        value={state.bypass} disabled={busy || (!state.bypass && (!state.online || state.percent<25))} onChange={v => update("bypass",v)} />
+        value={state.bypass} disabled={busy || !!state.restoring || (!state.bypass && (!state.online || state.percent<25))} onChange={v => update("bypass",v)} />
       <ReadOnlyRow label={text("机身温度", "Device temperature")}
         description={["SoC " + state.temp + " °C", text("电池 ", "Battery ") + state.batteryTemp + " °C",
           text("风扇 ", "Fan ") + (sugar1Status?.rpm ?? "—") + " RPM"].join(" · ")} />
       {sugar1Status?.warning && <SupportingText className="armada-note-error">{sugar1Status.warning}</SupportingText>}
       {!sugar1Status && sugar1?.error && <SupportingText className="armada-note-error">{sugar1.error}</SupportingText>}
-        {state.online && b && <ReadOnlyRow label={text("USB 输入", "USB input")}
-          description={(b.usbWatts == null ? "—" : b.usbWatts.toFixed(2) + " W") +
-            (state.bypass ? text(" · 已限制充电电流", " · Charge current limited") : "")} />}
+      {state.online && b && <ReadOnlyRow label={text("USB 输入", "USB input")}
+        description={(b.usbWatts == null ? "—" : b.usbWatts.toFixed(2) + " W") + " · " + chargingStatus(state)} />}
+      {state.online && state.restoreDelayed &&
+        <ButtonRow disabled={busy} onClick={() => void update("bypass", false)}>
+          {text("重试恢复充电", "Retry charging recovery")}
+        </ButtonRow>}
     </>}
     <ButtonRow disabled={busy} onClick={() => void update()}>{text("刷新状态", "Refresh status")}</ButtonRow>
   </PanelSection>;

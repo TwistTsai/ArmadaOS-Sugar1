@@ -189,6 +189,30 @@
 						remote-endpoint = <&usb_dp_qmpphy_out>;
 					};
 				};
+
+				port@2 {
+					reg = <2>;
+
+					pmic_glink_sbu: endpoint {
+						remote-endpoint = <&usb_sbu_mux>;
+					};
+				};
+			};
+		};
+	};
+
+	usb-c-sbu-mux {
+		compatible = "gpio-sbu-mux";
+		enable-gpios = <&tlmm 62 GPIO_ACTIVE_LOW>;
+		select-gpios = <&tlmm 63 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sde_dp_aux_active>;
+		mode-switch;
+		orientation-switch;
+
+		port {
+			usb_sbu_mux: endpoint {
+				remote-endpoint = <&pmic_glink_sbu>;
 			};
 		};
 	};
@@ -816,14 +840,6 @@
 };
 
 &mdss_dp0 {
-	pinctrl-names = "default", "sleep";
-	pinctrl-0 = <&sde_dp_aux_active>;
-	pinctrl-1 = <&sde_dp_aux_suspend>;
-
-	qcom,dp-gpio-aux-switch;
-	qcom,aux-sel-gpio = <&tlmm 63 GPIO_ACTIVE_HIGH>;
-	qcom,aux-en-gpio = <&tlmm 62 GPIO_ACTIVE_HIGH>;
-
 	status = "okay";
 };
 
@@ -1603,12 +1619,6 @@
 		bias-disable;
 	};
 
-	sde_dp_aux_suspend: sde-dp-aux-suspend-state {
-		pins = "gpio62", "gpio63";
-		function = "gpio";
-		drive-strength = <2>;
-		bias-pull-down;
-	};
 
 	pri_mi2s_active: pri-mi2s-active-state {
 		sck-pins {

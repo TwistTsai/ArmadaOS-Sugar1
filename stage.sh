@@ -27,7 +27,7 @@ mkdir -p "$u/pipewire.service.wants"
 ln -sf ../sugar1-speakers.service "$u/pipewire.service.wants/"
 ln -sf ../sugar1-fold.service "$u/gamescope-session-plus@steam.service.wants/"
 ln -sf ../sugar1-pointer.service "$u/sugar1-plasma.service.wants/"
-for x in reserve.path touch.path pad.service xpad.service hardware.service haptics.service; do ln -sf ../sugar1-$x "$s/multi-user.target.wants/"; done
+for x in reserve.path decky.path dp.path touch.path pad.service xpad.service hardware.service haptics.service; do ln -sf ../sugar1-$x "$s/multi-user.target.wants/"; done
 for x in mcu power-sleep touch-sleep; do ln -sf ../sugar1-$x.service "$s/sleep.target.wants/"; done
 mkdir -p "$s/timers.target.wants"
 ln -sf ../sugar1-policy.timer "$s/timers.target.wants/"

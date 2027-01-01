@@ -330,6 +330,7 @@ export type Sugar1HardwareState = {
     toLimit?: number | null; windowSeconds?: number; status?: string;
   };
   limit: number; start: number; bypass: boolean; online: boolean;
+  restoring?: boolean; restoreDelayed?: boolean;
   percent: number; batteryTemp: number; haptic: number; motor: boolean; mirror: boolean;
   chassisOnly?: boolean; chassisOnlySupported?: boolean;
   auto: boolean; profile: string; temp: number; ssc: boolean;

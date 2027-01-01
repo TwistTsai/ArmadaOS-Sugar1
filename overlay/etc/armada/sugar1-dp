@@ -1,0 +1,40 @@
+# A cold-plugged monitor can report enabled despite failed link training.
+# Require five consecutive samples before dropping it. Never touch healthy DP.
+set -eu
+clock=/sys/kernel/debug/clk/disp_cc_mdss_dptx0_link_clk/clk_enable_count
+session=/run/user/1000/sugar1-reserve
+set -- /sys/class/drm/card*-DP-1
+[[ $# == 1 && -e $1/status ]] || exit 0
+dp=$1
+panel=${dp%-DP-1}-DSI-2
+stalled() {
+    [[ -e $session && $(<"$dp/status") == connected &&
+       $(<"$dp/enabled") == enabled && $(<"$panel/enabled") == disabled &&
+       $(<"$clock") == 0 ]]
+}
+count=0
+retried=0
+for ((i=0; i<45; ++i)); do
+    sleep 1
+    [[ -e $session ]] || exit 0
+    if ! stalled; then
+        count=0
+        continue
+    fi
+    count=$((count+1))
+    ((count >= 5)) || continue
+    echo "DP-1 link clock stayed off, returning to DSI-2"
+    trap 'echo detect > "$dp/status"' EXIT
+    echo off > "$dp/status"
+    sleep 4
+    if ((retried)); then
+        # Leave the internal panel usable until unplug or session exit.
+        while [[ -e $session && -d /sys/class/typec/port0-partner ]]; do sleep 2; done
+        exit 0
+    fi
+    echo detect > "$dp/status"
+    trap - EXIT
+    retried=1
+    count=0
+    i=20
+done
