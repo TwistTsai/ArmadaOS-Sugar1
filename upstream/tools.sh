@@ -22,5 +22,6 @@ for name in btrfs-root sd-btrfs dtc-root fakeroot-root deb-mtools/root zstd-root
     mkdir -p "$dest/$name"
     ln -sfnT "$dest/native" "$dest/$name/usr"
 done
+ln -sfnT "$dest/native/bin" "$dest/btrfs-root/bin"
 ln -sfnT "$dest/native/bin" "$dest/btrfs-root/sbin"
 mkfs.btrfs --help 2>&1 | grep -- '--compress' || { echo "Install btrfs-progs 6.17 or newer" >&2; exit 1; }

@@ -42,7 +42,11 @@ if (( P3_SIZE % 512 )); then
     truncate -s "$P3_SIZE" "$P3_IMG"
 fi
 
-"$BTRFS_ROOT/bin/btrfs" check --readonly "$P3_IMG" > "$IMAGE_BUILD/p3-check.log" 2>&1
+"$BTRFS_ROOT/bin/btrfs" check --readonly "$P3_IMG" > "$IMAGE_BUILD/p3-check.log" 2>&1 || {
+    status=$?
+    cat "$IMAGE_BUILD/p3-check.log" >&2
+    exit "$status"
+}
 # Verify IDs from the resulting filesystem, not the staging directory.
 dep=ostree/deploy/default/deploy/$COMMIT.0
 pattern="^/(|ostree(|/deploy(|/default(|/deploy(|/$COMMIT[.]0(|/usr(|/bin(|/mount|/umount|/sudo))))|/var(|/home(|/armada))))))$"
