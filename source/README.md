@@ -21,6 +21,19 @@ podman unshare id
 
 原生 ARM64 主机使用 Ubuntu 26.04、Python 3.12+、Node.js 22+、Podman 及 btrfs-progs 6.17+。将上面的 QEMU 和 binfmt 软件包换成 `btrfs-progs device-tree-compiler fakeroot dosfstools mtools`，跳过 binfmt 两行，并检查 `mkfs.btrfs --help 2>&1 | grep -- --compress`。此环境仍待完整实测。
 
+### Arch Linux x86_64
+
+已有 Podman、QEMU 和上述基础构建环境时, 补齐本机镜像工具:
+
+```bash
+sudo pacman -S --needed dtc fakeroot btrfs-progs mtools dosfstools e2fsprogs zstd
+command -v dtc fdtoverlay fakeroot
+mkfs.btrfs --help 2>&1 | grep -- --compress
+bash upstream/tools.sh "$PWD/.work/tools"
+```
+
+`dtc` 包同时提供 `fdtoverlay`。构建直接调用系统 `fakeroot`, 无需创建 `fakeroot-sysv` 软链接或设置 `VERSION_ID`。需 btrfs-progs 6.17+。完整构建仍待 Arch 实机验证。
+
 ## 从仓库源码构建
 
 ```bash
@@ -32,7 +45,7 @@ cd ArmadaOS-Sugar1
 
 - `both` 编译一次，先制作安装卡，再释放临时分区并制作直启卡。可改用 `installer` 或 `sd` 单独生成。
 - 首次提示设置镜像内 armada 账户密码，输入时不回显。脚本仅临时保存散列，结束时删除。自动化构建可用 `SUGAR_PASSWORD_HASH_FILE` 指向仓库外一个权限为 0600 的绝对路径，内容为 `openssl passwd -6` 生成的单行散列。避免上传该文件、工作目录和个人镜像。
-- x86_64 主机用 Debian 工具容器交叉编译 ARM64 Linux 和驱动，原生运行 DNF5，QEMU 执行目标系统程序。内核源码从仓库分卷合并并校验。设备工具通过 Ubuntu 签名索引及固定哈希获取。原生 ARM64 主机直接使用 ARM64 工具链。
+- x86_64 主机用 Debian 工具容器交叉编译 ARM64 Linux 和驱动，原生运行 DNF5，QEMU 执行目标系统程序。内核源码从仓库分卷合并并校验。Ubuntu 24.04 x86_64 的设备工具通过 Ubuntu 签名索引及固定哈希获取。原生 ARM64 主机直接使用 ARM64 工具链。
 - 同名成品存在时先移出 out。`make clean-image` 只清除分区组装现场，`make clean` 还会清除 .work 和 modules，保留 out 及 .cache。完整系统编译已完成时可用 `make assemble-installer` 或 `make assemble-sd` 复用内核和系统层，两次组装之间运行 `make clean-image`。
 - `make source-packages` 按摘要下载并校验 ARM64 Fedora bootc 和 [37 个上游组件容器](containers.lock)。另一个组件是本地编译的内核。组件源码哈希见 [components.lock](components.lock)。
 
@@ -50,7 +63,7 @@ cd ArmadaOS-Sugar1
 
 | 构建输入 | 获取方式 |
 |---|---|
-| Fedora bootc 45.20261230.0 ARM64 | 从 Quay 按[清单摘要](fedora.lock)获取。对应上一次源码构建成功的版本。基础镜像配方目录是参考快照。 |
+| Fedora bootc 45.20261230.0 ARM64 | 从 registry.fedoraproject.org 按[清单摘要](fedora.lock)获取。对应上一次源码构建成功的版本。基础镜像配方目录是参考快照。 |
 | ArmadaOS c8e8a363 | 组件按 [GHCR 摘要](containers.lock) 下载并用于构建。内核和设备模块本地编译。 |
 | x86_64 交叉工具链 | [Debian 基础镜像](CrossContainerfile)按摘要选取。[225 个安装包](cross-downloads.lock)优先从 Debian 镜像下载，缺失时查找 20261231T010000Z 快照。校验 SHA-256 后断网安装，复核[工具链包版本](cross-deb.lock)。 |
 | Ubuntu 24.04 x86_64 组装工具 | [11 个安装包](noble.lock)按 SHA-256 校验，解包到 .work/tools。 |

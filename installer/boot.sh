@@ -1,6 +1,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mode=$1
+export PATH="$PATH:/usr/sbin:/sbin"
 z=$TOOLS/zstd-root/usr/bin/zstd
 mkdir -p "$mode"
 cd "$mode"
@@ -46,9 +47,14 @@ cmp sync-1.sha256 sync-2.sha256
 ' _ "$d/usr/libexec/armada/armada-boot-update"
 truncate -s "$size" p2.img
 fr=$TOOLS/fakeroot-root/usr
-FAKEROOTDONTTRYCHOWN=1 "$fr/bin/fakeroot-sysv" -l "$fr/lib/$(uname -m)-linux-gnu/libfakeroot/libfakeroot-sysv.so" -f "$fr/bin/faked-sysv" -- bash -ec 'chown -hR 0:0 p2-root; /usr/sbin/mkfs.ext4 -b4096 -q -F -L boot -U "$1" -E root_owner=0:0 -d p2-root p2.img' _ "$uuid"
-/usr/sbin/e2fsck -fn p2.img
-/usr/sbin/debugfs -R "stat /efi" p2.img 2>/dev/null | grep -q "Type: directory"
+if [[ -x $fr/bin/fakeroot ]]; then
+    fakeroot_cmd=("$fr/bin/fakeroot")
+else
+    fakeroot_cmd=("$fr/bin/fakeroot-sysv" -l "$fr/lib/$(uname -m)-linux-gnu/libfakeroot/libfakeroot-sysv.so" -f "$fr/bin/faked-sysv")
+fi
+FAKEROOTDONTTRYCHOWN=1 "${fakeroot_cmd[@]}" -- bash -ec 'chown -hR 0:0 p2-root; mkfs.ext4 -b4096 -q -F -L boot -U "$1" -E root_owner=0:0 -d p2-root p2.img' _ "$uuid"
+e2fsck -fn p2.img
+debugfs -R "stat /efi" p2.img 2>/dev/null | grep -q "Type: directory"
 mt=$TOOLS/deb-mtools/root
 export PATH=$mt/usr/bin:$mt/usr/sbin:$PATH MTOOLS_SKIP_CHECK=1 LD_LIBRARY_PATH=$mt/usr/lib/$(uname -m)-linux-gnu:$mt/lib/$(uname -m)-linux-gnu
 if [[ $mode = internal ]]; then

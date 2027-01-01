@@ -21,6 +21,7 @@ if [[ -e .work/native-inputs || -e .work/work ]]; then
     exit 1
 fi
 unset SUGAR_SD_ONLY SUGAR_LOCAL_SYSTEM
+export PATH="$PATH:/usr/sbin:/sbin"
 unshare -Urm true
 podman unshare true
 if [[ $# == 2 ]]; then
@@ -29,7 +30,7 @@ if [[ $# == 2 ]]; then
     export SUGAR_INPUTS
     if [[ $1 == sd ]]; then exec make local-sd; else exec make local-image; fi
 fi
-for cmd in git podman make openssl systemd-hwdb python3 node npm cpio ostree zstd; do
+for cmd in git curl podman make openssl systemd-hwdb python3 node npm cpio ostree zstd mkfs.ext4 e2fsck debugfs; do
     command -v "$cmd" >/dev/null || { echo "Missing $cmd. See source/README.md." >&2; exit 1; }
 done
 if [[ $(node --version) != v22.24.0 || $(npm --version) != 12.2.3 ]]; then
