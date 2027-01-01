@@ -67,10 +67,14 @@ cd ArmadaOS-Sugar1
 | ArmadaOS c8e8a363 | 组件按 [GHCR 摘要](containers.lock) 下载并用于构建。内核和设备模块本地编译。 |
 | x86_64 交叉工具链 | [Debian 基础镜像](CrossContainerfile)按摘要选取。[225 个安装包](cross-downloads.lock)优先从 Debian 镜像下载，缺失时查找 20261231T010000Z 快照。校验 SHA-256 后断网安装，复核[工具链包版本](cross-deb.lock)。 |
 | Ubuntu 24.04 x86_64 组装工具 | [11 个安装包](noble.lock)按 SHA-256 校验，解包到 .work/tools。 |
-| Fedora 与第三方 RPM | 按[成品版本](system-rpm.lock)和[中间版本](base-extra.lock)生成 DNF 版本锁。组装前比对最终系统的 1,640 个 RPM 的名称、版本、架构。排除 RPM 公钥记录。 |
+| Fedora 与第三方 RPM | 仅锁定[移植所需的版本](system-rpm.lock)和[对应的 Fedora 基础版本](base-extra.lock)。其他依赖由 DNF 选择兼容版本。 |
 | 插件与运行时 | npm ci 使用各工程的锁文件。Decky Loader 3.3.1 和 4.0.0、Winetricks、Flathub 配置按 SHA-256 校验。 |
 
 当前主机的 Podman、npm 和仓库内 .cache 会复用下载。若下载中断，修复网络后重跑原命令。若已经开始分区组装，请按上面的清理说明处理。版本不符时先查看日志差异，脚本不会切换到新版本继续出图。上游删除历史包且本地无缓存时，构建会停止。镜像创建时间、账户密码和文件系统标识会变化，校验针对本次生成的文件。
+
+[成品清单](system-rpm.lock)中 65 个包固定版本，包括 Armada 定制组件、设备固件、ALSA UCM 和与 KWin 匹配的 Plasma 组件。另有 13 个必需包用 `*` 标记，只检查包名和架构。构建基础系统时刷新 Terra 仓库，安装最新版 `terra-release` 和 `terra-gpg-keys`。中间清单允许先安装与定制包配套的 Fedora 版本，再由 Armada 组件替换。
+
+组装前检查所有 RPM 的架构，接受 `aarch64` 和 `noarch`，排除 RPM 公钥记录。普通依赖的版本或数量变化可通过校验。每次构建的实际包名、版本和架构保存在 `.work/system-rpm.txt`，运行 `make clean` 前可复制到工作目录外留档。
 
 开发时可显式设置 `FEDORA_BOOTC` 覆盖基础镜像，最终 RPM 检查仍生效。原生 ARM64 主机的内核工具镜像单独按摘要选取，容器内工具使用 Fedora 软件源，未按 x86_64 交叉工具链清单锁定。
 

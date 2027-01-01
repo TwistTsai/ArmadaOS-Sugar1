@@ -60,13 +60,13 @@ cd ArmadaOS-Sugar1
 
 按提示设置本地账户密码。省略参数默认构建两种镜像，与 `both` 一样共用一次内核和系统编译。只需安装卡时使用 `./build-local.sh installer`，只需直启卡时使用 `./build-local.sh sd`。输出目录为 `out/`，脚本会自动校验两种镜像。同名成品存在时脚本会停止，请先移走旧镜像和对应的 .sha256 文件。
 
-脚本自动按摘要获取 Fedora bootc 和 37 个 Armada 组件，安装匹配的构建工具，并在制作镜像前校验 RPM 版本。首次构建需联网，上游缺包或版本不符时会停止。详见[自动获取与版本校验](source/README.md#自动获取与版本校验)。
+脚本自动按摘要获取 Fedora bootc 和 37 个 Armada 组件，保留设备适配所需的 RPM 版本锁。普通软件包由 DNF 从 Fedora 45 和已启用的第三方仓库选择兼容版本，允许依赖增减。实际安装清单保存在 `.work/system-rpm.txt`。详见[自动获取与版本校验](source/README.md#自动获取与版本校验)。
 
 ### Arch Linux 与 CachyOS
 
-CachyOS x86_64 已实测通过内核和驱动编译、1640 个 RPM 版本校验及 OSTree 完整性检查。Btrfs 工具路径修复已通过临时镜像读写验证，完整 SD 直启镜像仍待实机复验。
+CachyOS x86_64 已实测通过内核和驱动编译、RPM 清单校验及 OSTree 完整性检查。Btrfs 工具路径修复已通过临时镜像读写验证，完整 SD 直启镜像仍待实机复验。
 
-首次构建前，按 [Arch 系依赖说明](source/README.md#arch-linux-x86_64) 检查 Podman、QEMU 和本机镜像工具。脚本可在缺少 `VERSION_ID` 的系统上运行，直接使用系统的 `fakeroot`，无需手动创建 `fakeroot-sysv` 软链接。Fedora bootc 已改从 Fedora 官方镜像仓库按原摘要获取，并已修复 Terra 密钥包的版本和路径问题。
+首次构建前，按 [Arch 系依赖说明](source/README.md#arch-linux-x86_64) 检查 Podman、QEMU 和本机镜像工具。脚本可在缺少 `VERSION_ID` 的系统上运行，直接使用系统的 `fakeroot`，无需手动创建 `fakeroot-sysv` 软链接。Fedora bootc 已改从 Fedora 官方镜像仓库按原摘要获取，每次构建基础系统时由 DNF 自动获取最新版 `terra-release` 和 `terra-gpg-keys`。
 
 如果旧版脚本已完成系统编译，在 `assemble-sd` 阶段因找不到 `btrfs-root/bin/btrfs` 返回 127，可先保存组装日志，再在仓库根目录执行以下命令。此操作清理临时分区，保留内核和系统镜像缓存。
 

@@ -1,20 +1,14 @@
 diff --git a/build_files/10-base-packages.sh b/build_files/10-base-packages.sh
 --- a/build_files/10-base-packages.sh
 +++ b/build_files/10-base-packages.sh
-@@ -95,3 +95,14 @@
-     terra-release
+@@ -92,6 +92,6 @@
+ # --refresh: a local build's /var/cache mount can hold stale repo metadata.
+-dnf5 -y install --refresh --nogpgcheck \
++dnf5 -y install --repo=terra --refresh --best --nogpgcheck \
+     --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' \
+-    terra-release
++    terra-release terra-gpg-keys
 -
-+
-+# terra-release 45-6 still looks in /etc after terra-gpg-keys 45-4 moved to /usr.
-+keyroot=${SUGAR_INSTALLROOT:-}
-+mkdir -p "$keyroot/etc/pki/rpm-gpg"
-+for key in "$keyroot"/usr/share/pki/rpm-gpg/RPM-GPG-KEY-terra*; do
-+    test -f "$key"
-+    dest="$keyroot/etc/pki/rpm-gpg/${key##*/}"
-+    if [[ ! -e $dest ]]; then
-+        ln -s "../../../usr/share/pki/rpm-gpg/${key##*/}" "$dest"
-+    fi
-+done
 +
  dnf5 -y install --refresh --setopt=install_weak_deps=False "${pkgs[@]}"
 diff --git a/build_files/55-generate-initramfs.sh b/build_files/55-generate-initramfs.sh
