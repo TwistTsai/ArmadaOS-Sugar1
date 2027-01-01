@@ -23,7 +23,7 @@ podman unshare id
 
 ### Arch Linux x86_64
 
-已有 Podman、QEMU 和上述基础构建环境时, 补齐本机镜像工具:
+Arch Linux 和 CachyOS 均使用本机镜像工具。先准备上述基础构建环境，确认 Python 版本至少为 3.12、Podman 用户映射正常且 QEMU 的 binfmt 标志包含 F。克隆仓库后，在仓库根目录执行以下命令。
 
 ```bash
 sudo pacman -S --needed dtc fakeroot btrfs-progs mtools dosfstools e2fsprogs zstd
@@ -32,7 +32,7 @@ mkfs.btrfs --help 2>&1 | grep -- --compress
 bash upstream/tools.sh "$PWD/.work/tools"
 ```
 
-`dtc` 包同时提供 `fdtoverlay`。构建直接调用系统 `fakeroot`, 无需创建 `fakeroot-sysv` 软链接或设置 `VERSION_ID`。需 btrfs-progs 6.17+。完整构建仍待 Arch 实机验证。
+`dtc` 包同时提供 `fdtoverlay`。构建直接调用系统 `fakeroot`， 无需创建 `fakeroot-sysv` 软链接或设置 `VERSION_ID`。需 btrfs-progs 6.17+。CachyOS 已通过系统编译和 OSTree 校验，完整镜像组装仍待复验。
 
 ## 从仓库源码构建
 

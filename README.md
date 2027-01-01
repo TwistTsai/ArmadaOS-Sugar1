@@ -50,7 +50,7 @@
 
 ## 构建
 
-在 Ubuntu 24.04 x86_64 或 WSL2 上配置[构建环境](source/README.md#安装依赖)后，使用普通用户在 Linux 文件系统内操作。建议至少预留 120 GiB。首次构建需联网下载公开依赖，无需旧镜像、私有仓库、开发者的本地归档或 Fedora AMD64 容器。
+构建脚本已适配 **Arch Linux 和 CachyOS x86_64**，也可在 Ubuntu 24.04 x86_64 或 WSL2 上构建。按发行版配置[构建环境](source/README.md#安装依赖)后，使用普通用户在 Linux 文件系统内操作。建议至少预留 120 GiB。首次构建需联网下载公开依赖，无需旧镜像、私有仓库、开发者的本地归档或 Fedora AMD64 容器。
 
 ```bash
 git clone --depth=1 https://github.com/TwistTsai/ArmadaOS-Sugar1.git
@@ -61,6 +61,21 @@ cd ArmadaOS-Sugar1
 按提示设置本地账户密码。省略参数默认构建两种镜像，与 `both` 一样共用一次内核和系统编译。只需安装卡时使用 `./build-local.sh installer`，只需直启卡时使用 `./build-local.sh sd`。输出目录为 `out/`，脚本会自动校验两种镜像。同名成品存在时脚本会停止，请先移走旧镜像和对应的 .sha256 文件。
 
 脚本自动按摘要获取 Fedora bootc 和 37 个 Armada 组件，安装匹配的构建工具，并在制作镜像前校验 RPM 版本。首次构建需联网，上游缺包或版本不符时会停止。详见[自动获取与版本校验](source/README.md#自动获取与版本校验)。
+
+### Arch Linux 与 CachyOS
+
+CachyOS x86_64 已实测通过内核和驱动编译、1640 个 RPM 版本校验及 OSTree 完整性检查。Btrfs 工具路径修复已通过临时镜像读写验证，完整 SD 直启镜像仍待实机复验。
+
+首次构建前，按 [Arch 系依赖说明](source/README.md#arch-linux-x86_64) 检查 Podman、QEMU 和本机镜像工具。脚本可在缺少 `VERSION_ID` 的系统上运行，直接使用系统的 `fakeroot`，无需手动创建 `fakeroot-sysv` 软链接。Fedora bootc 已改从 Fedora 官方镜像仓库按原摘要获取，并已修复 Terra 密钥包的版本和路径问题。
+
+如果旧版脚本已完成系统编译，在 `assemble-sd` 阶段因找不到 `btrfs-root/bin/btrfs` 返回 127，可先保存组装日志，再在仓库根目录执行以下命令。此操作清理临时分区，保留内核和系统镜像缓存。
+
+```bash
+git pull --ff-only
+bash upstream/tools.sh "$PWD/.work/tools"
+make clean-image
+make assemble-sd
+```
 
 ## 二次开发
 
