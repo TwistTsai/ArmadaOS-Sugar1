@@ -8,7 +8,7 @@
 
 ![项目版本](https://img.shields.io/badge/Sugar_1-0.1.1-2563eb) ![系统](https://img.shields.io/badge/Fedora_bootc-45-294172) ![内核](https://img.shields.io/badge/Linux-7.4.0-333333) ![架构](https://img.shields.io/badge/ARM64-aarch64-087f72)
 
-[亮点](#亮点) · [支持状态](#支持状态) · [选择镜像](#选择镜像) · [构建](#构建) · [安装与启动](#安装与启动) · [常见问题](#常见问题) · [开发指南](#开发指南) · [更新记录](CHANGELOG-SUGAR1.md) · [许可](#来源许可与-ai-辅助声明)
+[亮点](#亮点) · [支持状态](#支持状态) · [选择镜像](#选择镜像) · [构建](#构建) · [解锁与 OpenABL](#解锁-bootloader-与-openabl) · [安装与启动](#安装与启动) · [常见问题](#常见问题) · [开发指南](#开发指南) · [更新记录](CHANGELOG-SUGAR1.md) · [许可](#来源许可与-ai-辅助声明)
 
 </div>
 
@@ -25,7 +25,7 @@
 
 ## 支持状态
 
-适配设备为 **ONEXSUGAR Sugar 1（骁龙 G3 Gen 3）**，需已能通过 OpenABL 启动 Linux。系统基于 [ArmadaOS](https://github.com/armada-os/armada/tree/c8e8a363d71391c64d6687cc5473d73d04927218) 和 Fedora bootc 45，使用 Linux 7.4.0 内核。
+适配设备为 **ONEXSUGAR Sugar 1（骁龙 G3 Gen 3）**，启动 Linux 需要 [OpenABL](#解锁-bootloader-与-openabl)。系统基于 [ArmadaOS](https://github.com/armada-os/armada/tree/c8e8a363d71391c64d6687cc5473d73d04927218) 和 Fedora bootc 45，使用 Linux 7.4.0 内核。
 
 下表汇总开发期间不同版本的分项实测。0.1.1 镜像已通过构建校验，安装卡调整 Plasma 自动登录后的首次启动、全新安装和重装仍待实机复验。详细过程见[移植与开发记录](docs/SUGAR1-DEVELOPMENT.md)。
 
@@ -90,6 +90,69 @@ cd ArmadaOS-Sugar1
 ### Arch Linux 与 CachyOS
 
 按 [Arch 系依赖说明](source/README.md#arch-linux-x86_64) 检查 Podman、QEMU 和本机镜像工具。脚本支持没有 `VERSION_ID` 的系统，直接调用 `fakeroot`，无需手动创建 `fakeroot-sysv` 软链接。CachyOS x86_64 已实测通过系统编译、RPM 清单和 OSTree 校验。
+
+## 解锁 Bootloader 与 OpenABL
+
+[OpenABL](https://github.com/OpenHandheldCollective/OpenABL) 为高通掌机提供图形启动菜单，可以选择启动 Android、microSD 上的 Linux 或内置存储上的 Linux。**解锁 Bootloader 不会自动安装 OpenABL**。如果掌机已能通过 OpenABL 启动 Linux，直接跳到[安装与启动](#安装与启动)。
+
+> **确认解锁会恢复出厂设置，清空 Android 的 `/data`，包括 `/sdcard` 中的文件。** 即使只准备使用 SD 直启卡，首次解锁也会清除这些数据。先将游戏存档、应用数据和个人文件备份到另一台设备，并确认备份可读。
+
+以下步骤仅在一台 ONEXSUGAR Sugar 1（FT01，原厂 Android 14，固件 `V1.0.10.8.CN.G`）上实测通过。其他固件的解锁码规则尚未验证。
+
+### 1. 核对设备和固件
+
+电脑准备好 `adb` 和 `fastboot`。在掌机的开发者选项中打开「USB 调试」和「OEM 解锁」，用 USB 数据线连接电脑，在掌机上允许调试。运行 `adb devices -l`，找到 `model:SUGAR_1` 对应的设备，将下面的 `ADB_ID` 替换为该行第一列的值。
+
+```sh
+adb -s ADB_ID shell getprop ro.build.display.id
+```
+
+确认固件与实测版本一致后，进入 Bootloader。
+
+```sh
+adb -s ADB_ID reboot bootloader
+fastboot devices
+```
+
+### 2. 检查解锁条件并读取序列号
+
+用 `fastboot devices` 列出的设备标识替换下文的 `FASTBOOT_ID`。
+
+```sh
+fastboot -s FASTBOOT_ID getvar is-userspace
+fastboot -s FASTBOOT_ID flashing get_unlock_ability
+```
+
+第一项应为 `no`，表示当前处于 Bootloader Fastboot。第二项应为 `1`，表示已允许 OEM 解锁。若为 `0`，返回 Android 检查「OEM 解锁」开关。
+
+```sh
+fastboot -s FASTBOOT_ID getvar serialno
+```
+
+读取输出中 `serialno:` 后面的值。将下面的 `SERIALNO` 替换为这个值，保留紧随其后的四个小写字母 `sxyd`，中间不加空格。不要使用 ADB 序列号。
+
+```sh
+fastboot -s FASTBOOT_ID oem unlock SERIALNOsxyd
+```
+
+### 3. 在掌机上确认
+
+电脑显示 `OKAY` 只表示口令通过。此时掌机还在等待确认。
+
+1. 将左右手柄装在主屏两侧。用**机顶电源键旁的长条音量键**选中 `UNLOCK THE BOOTLOADER`。侧面音量滚轮在此菜单中无效。
+2. 再次核对备份。短按一次电源键确认后，设备会清除数据并重启。若决定取消，在按电源键前执行 `fastboot -s FASTBOOT_ID continue` 返回 Android。
+
+### 4. 验证解锁并准备 OpenABL
+
+完成 Android 初始设置，重新打开 USB 调试并允许连接。再次运行 `adb devices -l`，用当前设备标识替换 `NEW_ADB_ID`。
+
+```sh
+adb -s NEW_ADB_ID shell getprop ro.boot.flash.locked
+adb -s NEW_ADB_ID shell getprop ro.boot.vbmeta.device_state
+adb -s NEW_ADB_ID shell getprop ro.boot.verifiedbootstate
+```
+
+三项依次应为 `0`、`unlocked`、`orange`。确认后按 [OpenABL 使用说明](https://github.com/OpenHandheldCollective/OpenABL#using-it) 核对适配机型的引导文件和安装方法。上游命令中的芯片型号仅为示例。本工程使用的版本见 [OpenABL 1.4 源码](OpenABL-v1.4-fcc75aa8/README.md)。进入 OpenABL 菜单后，按下节步骤从卡启动。
 
 ## 安装与启动
 
