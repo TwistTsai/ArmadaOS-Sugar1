@@ -57,7 +57,15 @@ if [[ -z ${SUGAR_PASSWORD_HASH_FILE:-} ]]; then
     python3 source/password.py --create > "$SUGAR_PASSWORD_HASH_FILE"
 fi
 python3 source/password.py --check
-make -j2 source-system
+mkdir -p .work
+log=$(mktemp "$PWD/.work/source-system.XXXXXXXX.log")
+echo "Build log: $log"
+make -j2 source-system 2>&1 | tee "$log" || {
+    status=$?
+    grep -F -B 12 '***' "$log" | tail -n 50 >&2 || true
+    echo "source-system failed (exit $status). Full log: $log" >&2
+    exit "$status"
+}
 for target in "${targets[@]}"; do
     if [[ $target != "${targets[0]}" ]]; then make clean-image; fi
     make "assemble-$target"
